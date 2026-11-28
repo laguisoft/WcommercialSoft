@@ -1,0 +1,123 @@
+{% extends "CommercialSoft/starter-page.html" %}
+
+{% load static %}
+
+{% block css %}
+    <link rel="stylesheet" href="{% static 'autre/plugins/fontawesome-free/css/all.min.css' %}">
+    <link rel="stylesheet" href="{% static 'autre/dist/css/adminlte.min.css' %}">
+{% endblock %}
+
+{% block corp %}
+<section class="content pt-0">
+  <div class="container-fluid">
+    <div class="row">
+      <div class="col-md-10 offset-md-1">
+        {% if messages %}
+          {% for message in messages %}
+            <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %}">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+
+        <div class="card card-primary">
+          <div class="card-header">
+            <h3 class="card-title">Importer depuis l'ancienne application (C#)</h3>
+          </div>
+          <div class="card-body">
+
+            {% if termine %}
+              {# ---------------- Import terminé ---------------- #}
+              <div class="alert alert-success">
+                <i class="fas fa-check-circle"></i> Import terminé dans <strong>{{ entreprise.nom }}</strong>.
+              </div>
+              <div class="alert alert-warning">
+                <i class="fas fa-key"></i>
+                <strong>Notez maintenant les mots de passe temporaires</strong> des comptes créés (en bas du rapport) :
+                ils ne seront plus affichés. Communiquez-les puis faites-les changer.
+              </div>
+              <pre class="border rounded p-2 bg-light" style="white-space: pre-wrap;">{{ rapport }}</pre>
+              <a href="{% url 'importAncienneApplication' %}" class="btn btn-secondary">Nouvel import</a>
+
+            {% elif token %}
+              {# ---------------- Étape 2 : rapport de l'essai à blanc ---------------- #}
+              <p>
+                Fichier : <strong>{{ nom_fichier }}</strong> — entreprise cible : <strong>{{ entreprise.nom }}</strong>
+              </p>
+
+              {% if erreur %}
+                <div class="alert alert-danger" style="white-space: pre-wrap;">{{ erreur }}</div>
+                <p class="mb-2">
+                  Si un identifiant de connexion existe déjà pour une autre entreprise, renommez-le ou partagez-le
+                  ci-dessous, puis relancez l'essai.
+                </p>
+              {% else %}
+                <div class="alert alert-info mb-2">
+                  <i class="fas fa-flask"></i> <strong>Essai à blanc</strong> : voici ce qui sera importé. Rien n'a encore été enregistré.
+                </div>
+                <pre class="border rounded p-2 bg-light" style="white-space: pre-wrap;">{{ rapport }}</pre>
+              {% endif %}
+
+              <form method="post" class="mt-3">
+                {% csrf_token %}
+                <input type="hidden" name="token" value="{{ token }}">
+                <input type="hidden" name="nom_fichier" value="{{ nom_fichier }}">
+                <input type="hidden" name="entreprise_id" value="{{ entreprise.id }}">
+                {% include "CommercialSoft/partials/import_apphar_options.html" %}
+
+                <button type="submit" name="etape" value="1" class="btn btn-secondary">
+                  <i class="fas fa-redo"></i> Refaire l'essai avec ces options
+                </button>
+                {% if rapport and not erreur %}
+                  {% if deja_des_ventes %}
+                    <div class="alert alert-danger mt-3 mb-0">
+                      <strong>{{ entreprise.nom }}</strong> a déjà des ventes : l'import est bloqué pour éviter de dupliquer
+                      tout l'historique. Choisissez une autre entreprise (ou une entreprise vide).
+                    </div>
+                  {% else %}
+                    <button type="submit" name="etape" value="2" class="btn btn-danger"
+                            onclick="return confirm('Lancer l\'import réel dans {{ entreprise.nom|escapejs }} ? Ne le lancez qu\'une seule fois.');">
+                      <i class="fas fa-file-import"></i> Lancer l'import réel
+                    </button>
+                  {% endif %}
+                {% endif %}
+                <a href="{% url 'importAncienneApplication' %}" class="btn btn-light">Annuler</a>
+              </form>
+
+            {% else %}
+              {# ---------------- Étape 1 : choix du fichier ---------------- #}
+              <p>
+                Reprend les données d'un client qui utilisait l'ancienne application (C#) : utilisateurs, clients,
+                fournisseurs, produits et stock, ventes, réceptions, prêts et versements, dépenses, retours.
+                Exportez sa base <code>apphar</code> depuis phpMyAdmin (format SQL), puis choisissez le fichier.
+              </p>
+              <p class="text-muted">
+                Un <strong>essai à blanc</strong> est fait d'abord : vous voyez le rapport avant que quoi que ce soit
+                ne soit enregistré. L'entreprise cible doit déjà exister et ne doit pas avoir de ventes.
+              </p>
+              <form method="post" enctype="multipart/form-data">
+                {% csrf_token %}
+                <input type="hidden" name="etape" value="1">
+                <div class="form-group">
+                  <label for="fichier">Fichier de la base (.sql)</label>
+                  <input type="file" name="fichier" id="fichier" class="form-control" accept=".sql" required>
+                </div>
+                <div class="form-group">
+                  <label for="entreprise_id">Entreprise cible</label>
+                  <select name="entreprise_id" id="entreprise_id" class="form-control" required>
+                    <option value="">--------</option>
+                    {% for e in entreprises %}
+                      <option value="{{ e.id }}">{{ e.nom }} ({{ e.ville }})</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                {% include "CommercialSoft/partials/import_apphar_options.html" %}
+                <button type="submit" class="btn btn-primary"><i class="fas fa-flask"></i> Faire l'essai à blanc</button>
+              </form>
+            {% endif %}
+
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

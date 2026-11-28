@@ -1,0 +1,11 @@
+<details class="mb-3" {% if renommages or partages or erreur %}open{% endif %}>
+  <summary>Options : identifiants déjà utilisés par une autre entreprise</summary>
+  <div class="form-group mt-2">
+    <label for="renommages">Renommer des identifiants (un par ligne, <code>ancien:nouveau</code>)</label>
+    <textarea name="renommages" id="renommages" class="form-control" rows="2" placeholder="donso:SOGUI">{{ renommages }}</textarea>
+  </div>
+  <div class="form-group">
+    <label for="partages">Identifiants à partager (même personne déjà inscrite pour une autre entreprise), séparés par des virgules</label>
+    <input type="text" name="partages" id="partages" class="form-control" value="{{ partages }}" placeholder="mans, traore">
+  </div>
+</details>
