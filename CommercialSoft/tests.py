@@ -1823,3 +1823,36 @@ class BilanAvanceVenteCreditTests(ControleCaissierVersementGerantTests):
             'idUser': self.caissier.id, 'dateDebut': '2026-11-20', 'dateFin': '2026-11-20',
         })
         self.assertEqual(response.json()['caisse'], 430000)
+
+
+class AvertissementPaiementFournisseurTests(CircuitArgentCaisseTests):
+    """Paiement fournisseur supérieur à l'argent du patron : avertissement
+    avant enregistrement, puis enregistrement possible quand même."""
+    # Argent du patron dans le setUp parent : 1 000 000 − 400 000 − 50 000 = 550 000
+
+    def _payer(self, montant, **extra):
+        return self.client.post(reverse('commerce_versementFournisseur'), {
+            'fournisseur': self.fournisseur.id, 'montant': montant, 'date': '2026-11-28', 'typePayement': 'Espece', **extra,
+        })
+
+    def test_paiement_couvert_enregistre_sans_avertissement(self):
+        from .models import VersementFournisseur
+        response = self._payer(500000)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(VersementFournisseur.objects.count(), 1)
+
+    def test_paiement_non_couvert_avertit_sans_enregistrer(self):
+        from .models import VersementFournisseur
+        response = self._payer(800000)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(VersementFournisseur.objects.exists())
+        self.assertContains(response, "n'est que de <strong>550 000 GNF</strong>")
+        self.assertContains(response, "<strong>-250 000 GNF</strong>")
+        self.assertContains(response, "Enregistrer quand même")
+
+    def test_confirmation_enregistre_quand_meme(self):
+        from .models import VersementFournisseur
+        response = self._payer(800000, confirmer_malgre_solde='1')
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(VersementFournisseur.objects.get().montant, 800000)
+        self.assertEqual(self._caisse()['banque'], "-250 000")

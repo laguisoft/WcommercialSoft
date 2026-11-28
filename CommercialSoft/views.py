@@ -3264,13 +3264,43 @@ def pretClient_delete(request, pk):
 
 
 # examen Views
+def argent_disponible_patron():
+    """Argent disponible chez le patron (« Espèce/Banque » de la Caisse) :
+    ce que les caissiers lui ont versé, moins ce qu'il a payé (achats au
+    comptant, paiements fournisseurs) et décaissé. Un achat à crédit n'y
+    touche pas : il augmente la dette fournisseur."""
+    def somme(qs):
+        return qs.aggregate(total=Sum('montant'))['total'] or 0
+    versement_gerant = somme(VersementGerant.objects.all())
+    achats_comptant = somme(Livraison.objects.filter(typePayement='Espece'))
+    payement_fournisseur = somme(VersementFournisseur.objects.all())
+    decaissement = somme(Decaissement.objects.all())
+    return {
+        'versement_gerant': versement_gerant,
+        'achats_comptant': achats_comptant,
+        'payement_fournisseur': payement_fournisseur,
+        'decaissement': decaissement,
+        'total': versement_gerant - achats_comptant - payement_fournisseur - decaissement,
+    }
+
+
 @login_required
 @user_passes_test(est_admin_ou_gestionnaire)
 @permission_required('CommercialSoft.add_versementfournisseur')
 def versementFournisseur_list_create(request):
+    avertissement = None
     if request.method == "POST":
         form = VersementFournisseurForm(request.POST)
-        if form.is_valid():
+        disponible = argent_disponible_patron()['total']
+        if (form.is_valid() and form.cleaned_data['montant'] > disponible
+                and not request.POST.get('confirmer_malgre_solde')):
+            # Pas assez d'argent chez le patron : on prévient avant
+            # d'enregistrer ; l'utilisateur peut confirmer quand même.
+            avertissement = {
+                'disponible': separateur(disponible),
+                'apres': separateur(disponible - form.cleaned_data['montant']),
+            }
+        elif form.is_valid():
             form.instance.entreprise = request.entreprise
             form.save()  # Sauvegarder après modification
             messages.success(request, "Versement créée avec succès !")
@@ -3283,7 +3313,7 @@ def versementFournisseur_list_create(request):
     versementFournisseur = VersementFournisseur.objects.all().order_by('-date')
     paginated_depense = paginer(request, versementFournisseur)
     
-    return render(request, 'CommercialSoft/versementFournisseur.html', {'form': form,'listes': paginated_depense})
+    return render(request, 'CommercialSoft/versementFournisseur.html', {'form': form,'listes': paginated_depense, 'avertissement': avertissement})
 
 
 
@@ -5188,15 +5218,8 @@ def caisse(request):
     # depense
     #depense=Depense.objects.aggregate(total=Sum(F('quantite') * F('prix')))['total'] or 0
 
-    #versement gerant
-    versement_gerant=VersementGerant.objects.aggregate(total=Sum('montant'))['total'] or 0
-
-    # Decaissement
-    decaissement=Decaissement.objects.aggregate(total=Sum('montant'))['total'] or 0
-
-    # Achats au comptant et paiements fournisseurs : payés avec l'argent du
-    # patron (un achat à crédit augmente la dette fournisseur à la place)
-    achats_comptant=Livraison.objects.filter(typePayement='Espece').aggregate(total=Sum('montant'))['total'] or 0
+    # Argent du patron (Espèce/Banque)
+    argent_patron = argent_disponible_patron()
 
     # stock
     # valeur_stock = Produit.objects.aggregate(total=Sum(F('quantite') * F('prixAchat')))['total'] or 0
@@ -5211,9 +5234,7 @@ def caisse(request):
 
 
     # total client et stock
-    # Argent disponible chez le patron : ce que les caissiers lui ont versé,
-    # moins ce qu'il a payé (achats comptant, fournisseurs) et décaissé.
-    banque=versement_gerant - achats_comptant - payement_fournisseur - decaissement
+    banque=argent_patron['total']
     client_stock=valeur_stock + solde_client
     solde_general=client_stock+banque
     solde_pdg=solde_general-solde_fournisseur
@@ -5225,12 +5246,7 @@ def caisse(request):
         'prets_orphelins_nombre': dettes_clients['orphelins_nombre'],
         'client_stock': separateur(client_stock),
         'banque': separateur(banque),
-        'detail_banque': {
-            'versement_gerant': separateur(versement_gerant),
-            'achats_comptant': separateur(achats_comptant),
-            'payement_fournisseur': separateur(payement_fournisseur),
-            'decaissement': separateur(decaissement),
-        },
+        'detail_banque': {cle: separateur(valeur) for cle, valeur in argent_patron.items()},
         'solde_general':separateur(solde_general),
         'solde_fournisseur': separateur(solde_fournisseur),
         'solde_pdg': separateur(solde_pdg)
