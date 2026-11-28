@@ -281,10 +281,27 @@ class Command(BaseCommand):
 
             # -------------------------------------------------------------- Produit
             produit_par_codep = {}
+            quantites_totales_negatives = 0
             for row in lignes('produit'):
+                libelle = row['LIBP'].strip()
+                existant = Produit.objects.filter(entreprise=entreprise, libelle=libelle).first()
+                if existant and (existant.codebare or '').strip() != (row['CODEP'] or '').strip():
+                    # Même libellé mais autre produit (code différent) : le
+                    # libellé est unique dans le nouveau modèle, on le distingue
+                    # au lieu de fusionner deux produits différents.
+                    n = 2
+                    while Produit.objects.filter(entreprise=entreprise, libelle=f"{libelle[:55]} ({n})").exists():
+                        n += 1
+                    nouveau_libelle = f"{libelle[:55]} ({n})"
+                    avertissements.append(
+                        f"Libellé « {libelle} » porté par deux produits différents (codes "
+                        f"{existant.codebare.strip()} et {row['CODEP'].strip()}) : le second est importé "
+                        f"sous « {nouveau_libelle} »."
+                    )
+                    libelle = nouveau_libelle
                 produit, _ = Produit.objects.get_or_create(
                     entreprise=entreprise,
-                    libelle=row['LIBP'].strip(),
+                    libelle=libelle,
                     defaults=dict(
                         codebare=row['CODEP'],
                         categorie=categorie_par_codet.get(row['CODET']),
@@ -296,10 +313,19 @@ class Command(BaseCommand):
                         datePeremption=row['DATEPERP'],
                         seuil=row['Seuil'] or 0,
                         commentaire=_texte(row['OBS']),
-                        quantiteTotal=row['QteTotalEntrer'],
+                        # Cumul des entrées : parfois négatif dans l'ancienne base
+                        # (refusé par le nouveau modèle) ; ramené à 0.
+                        quantiteTotal=max(row['QteTotalEntrer'] or 0, 0),
                     ),
                 )
+                if (row['QteTotalEntrer'] or 0) < 0:
+                    quantites_totales_negatives += 1
                 produit_par_codep[row['CODEP']] = produit
+            if quantites_totales_negatives:
+                avertissements.append(
+                    f"{quantites_totales_negatives} produit(s) avaient une quantité totale entrée "
+                    "négative dans l'ancienne base : ramenée à 0 (le stock n'est pas concerné)."
+                )
 
             # ------------------------------------------------------------ Livraison
             livraison_par_codeliv = {}
