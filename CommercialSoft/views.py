@@ -2962,7 +2962,28 @@ def recherche_versementGerant(request):
             for versement in versementGerants.order_by('-date')[:MAX_RESULTATS_RECHERCHE]
         ]
 
-        return JsonResponse({"patients": patients_data})
+        # Contrôle du caissier sur la période (et l'agent s'il est choisi) :
+        # « à verser » = même calcul que le Bilan (ventes encaissées +
+        # paiements clients − dépenses − retours) ; « versé » = versements
+        # gérant ; « manque » = différence.
+        filtre_bilan = {}
+        if dateDebut:
+            filtre_bilan["date__gte"] = dateDebut
+        if dateFin:
+            fin = _borne_fin_journee(dateFin)
+            if fin:
+                filtre_bilan["date__lt"] = fin
+        if numero and numero != "0":
+            filtre_bilan["user"] = user
+        a_verser = _calculer_totaux_bilan(filtre_bilan)["caisse"]
+        verse = versementGerants.aggregate(total=Sum('montant'))['total'] or 0
+
+        return JsonResponse({
+            "patients": patients_data,
+            "a_verser": a_verser,
+            "verse": verse,
+            "manque": a_verser - verse,
+        })
     
     return JsonResponse({"error": "Requête invalide"}, status=400)
 
@@ -3737,7 +3758,17 @@ def _calculer_totaux_bilan(filtre):
     total_depense = depense.aggregate(total=Sum(F('quantite') * F('prix')))['total'] or 0
     total_retour = retour.aggregate(total=Sum(F('quantite') * F('prix')))['total'] or 0
 
-    caisse = total_net_vente + total_pretReclamer - total_pret - total_depense - total_retour
+    # Argent encaissé par le caissier. Une vente à crédit enregistre l'avance
+    # éventuelle comme paiement client (VersementClient) et seulement le reste
+    # comme prêt : on retire donc toute la vente à crédit des ventes
+    # encaissées, l'avance étant déjà comptée dans les paiements clients
+    # (avant : « ventes − prêts + paiements » comptait l'avance deux fois).
+    # Les prêts saisis hors vente restent déduits comme avant.
+    totaux_credit = ventes.filter(typePayement='Pret').aggregate(montant=Sum('montant'), remise=Sum('remise'))
+    total_vente_credit = (totaux_credit['montant'] or 0) - (totaux_credit['remise'] or 0)
+    total_pret_hors_vente = pret.filter(commande__isnull=True).aggregate(total=Sum('montant'))['total'] or 0
+
+    caisse = (total_net_vente - total_vente_credit) + total_pretReclamer - total_pret_hors_vente - total_depense - total_retour
 
     return {
         "totalVente": total_net_vente,
@@ -5163,6 +5194,10 @@ def caisse(request):
     # Decaissement
     decaissement=Decaissement.objects.aggregate(total=Sum('montant'))['total'] or 0
 
+    # Achats au comptant et paiements fournisseurs : payés avec l'argent du
+    # patron (un achat à crédit augmente la dette fournisseur à la place)
+    achats_comptant=Livraison.objects.filter(typePayement='Espece').aggregate(total=Sum('montant'))['total'] or 0
+
     # stock
     # valeur_stock = Produit.objects.aggregate(total=Sum(F('quantite') * F('prixAchat')))['total'] or 0
     valeur_stock = Produit.objects.aggregate(
@@ -5176,7 +5211,9 @@ def caisse(request):
 
 
     # total client et stock
-    banque=versement_gerant - decaissement
+    # Argent disponible chez le patron : ce que les caissiers lui ont versé,
+    # moins ce qu'il a payé (achats comptant, fournisseurs) et décaissé.
+    banque=versement_gerant - achats_comptant - payement_fournisseur - decaissement
     client_stock=valeur_stock + solde_client
     solde_general=client_stock+banque
     solde_pdg=solde_general-solde_fournisseur
@@ -5188,6 +5225,12 @@ def caisse(request):
         'prets_orphelins_nombre': dettes_clients['orphelins_nombre'],
         'client_stock': separateur(client_stock),
         'banque': separateur(banque),
+        'detail_banque': {
+            'versement_gerant': separateur(versement_gerant),
+            'achats_comptant': separateur(achats_comptant),
+            'payement_fournisseur': separateur(payement_fournisseur),
+            'decaissement': separateur(decaissement),
+        },
         'solde_general':separateur(solde_general),
         'solde_fournisseur': separateur(solde_fournisseur),
         'solde_pdg': separateur(solde_pdg)

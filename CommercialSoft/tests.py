@@ -1716,3 +1716,110 @@ class CoherenceDettesClientsCaisseSituationTests(TestCase):
         self.assertIn("situation des clients : 500 000", texte)
         self.assertIn("Écart                                  : 1 000 000", texte)
         self.assertIn("1 prêt(s) sans client", texte)
+
+
+class CircuitArgentCaisseTests(TestCase):
+    """Espèce/Banque = argent du patron = versements gérant − achats au
+    comptant − paiements fournisseurs − décaissements. Acheter ou payer un
+    fournisseur ne doit pas changer le Solde PDG."""
+
+    def setUp(self):
+        from .models import Categorie_Decaissement, Decaissement, VersementGerant
+        User = get_user_model()
+        self.entreprise = Entreprise.objects.create(nom="Boutique Circuit", ville="Conakry")
+        self.user = User.objects.create_user(username="patron_circuit", password="secret123", entreprise=self.entreprise)
+        groupe, _ = Group.objects.get_or_create(name="Administrateur")
+        self.user.groups.add(groupe)
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="CommercialSoft"))
+        self.client.login(username="patron_circuit", password="secret123")
+        e = self.entreprise
+        self.fournisseur = Fournisseur.objects.create(entreprise=e, nom="Fournisseur Circuit", adresse="x", telephone="1")
+        VersementGerant.objects.create(entreprise=e, user=self.user, montant=1000000)
+        Livraison.objects.create(entreprise=e, fournisseur=self.fournisseur, montant=400000, typePayement="Espece")
+        categorie = Categorie_Decaissement.objects.create(entreprise=e, nom="Loyer")
+        Decaissement.objects.create(entreprise=e, motif="Loyer", montant=50000, categorie=categorie, user=self.user)
+
+    def _caisse(self):
+        return self.client.get(reverse('caisse')).context
+
+    def test_espece_banque_deduit_achats_comptant_paiements_fournisseurs_decaissements(self):
+        from .models import VersementFournisseur
+        VersementFournisseur.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=200000)
+        self.assertEqual(self._caisse()['banque'], "350 000")  # 1 000 000 − 400 000 − 200 000 − 50 000
+
+    def test_payer_un_fournisseur_ne_change_pas_le_solde_pdg(self):
+        from .models import DetteFournisseur, VersementFournisseur
+        DetteFournisseur.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=300000)
+        avant = self._caisse()['solde_pdg']
+        VersementFournisseur.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=300000)
+        apres = self._caisse()
+        self.assertEqual(apres['solde_pdg'], avant)
+        self.assertEqual(apres['solde_fournisseur'], "0")
+
+    def test_achat_a_credit_ne_touche_pas_largent_du_patron(self):
+        from .models import DetteFournisseur
+        avant = self._caisse()['banque']
+        liv = Livraison.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=500000, typePayement="Pret")
+        DetteFournisseur.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=500000, facture=liv)
+        self.assertEqual(self._caisse()['banque'], avant)
+
+    def test_detail_du_calcul_affiche(self):
+        self.assertContains(self.client.get(reverse('caisse')), "achats comptant 400 000")
+
+
+class ControleCaissierVersementGerantTests(TestCase):
+    """Liste des versements gérant : à verser (calcul du Bilan) / versé /
+    manque, pour l'agent et la période choisis."""
+
+    def setUp(self):
+        from django.utils import timezone as tz
+        from .models import Categorie_Depense, Commande, Depense, PretClient, VersementClient, VersementGerant
+        User = get_user_model()
+        self.entreprise = Entreprise.objects.create(nom="Boutique Controle", ville="Conakry")
+        e = self.entreprise
+        self.patron = User.objects.create_user(username="patron_ctrl", password="secret123", entreprise=e)
+        self.patron.user_permissions.add(*Permission.objects.filter(content_type__app_label="CommercialSoft"))
+        self.caissier = User.objects.create_user(username="caissier_ctrl", password="x", entreprise=e)
+        autre = User.objects.create_user(username="autre_ctrl", password="x", entreprise=e)
+        self.client.login(username="patron_ctrl", password="secret123")
+        jour = tz.make_aware(tz.datetime(2026, 11, 20, 10, 0))
+        client = Client.objects.create(entreprise=e, nom="Client Ctrl", pourcentage=0, detteMaximale=0)
+        # Caissier : vente comptant 300 000, vente à crédit 200 000 (dont 50 000 payés), paiement client 100 000,
+        # dépense 20 000 → à verser = 300 000 + 50 000 + 100 000 − 20 000 = 430 000
+        Commande.objects.create(entreprise=e, user=self.caissier, montant=300000, montantAchat=0, date=jour)
+        credit = Commande.objects.create(entreprise=e, user=self.caissier, montant=200000, montantAchat=0, date=jour, typePayement="Pret", client=client)
+        PretClient.objects.create(entreprise=e, client=client, montant=150000, user=self.caissier, commande=credit, date=jour.date())
+        VersementClient.objects.create(entreprise=e, client=client, montant=50000, user=self.caissier, date=jour.date())
+        VersementClient.objects.create(entreprise=e, client=client, montant=100000, user=self.caissier, date=jour.date())
+        categorie = Categorie_Depense.objects.create(entreprise=e, nom="Divers")
+        Depense.objects.create(entreprise=e, intitule="Eau", quantite=1, prix=20000, categorie=categorie, user=self.caissier, date=jour.date())
+        VersementGerant.objects.create(entreprise=e, user=self.caissier, montant=400000, date=jour.date())
+        # Un autre agent ne doit pas être compté quand on filtre le caissier
+        Commande.objects.create(entreprise=e, user=autre, montant=999000, montantAchat=0, date=jour)
+
+    def _recherche(self, agent):
+        return self.client.post(reverse('commerce_rechercheVersementGerant'), {
+            'idGerant': agent, 'dateDebut': '2026-11-20', 'dateFin': '2026-11-20',
+        }).json()
+
+    def test_a_verser_verse_et_manque_du_caissier(self):
+        donnees = self._recherche(self.caissier.id)
+        self.assertEqual(donnees['a_verser'], 430000)
+        self.assertEqual(donnees['verse'], 400000)
+        self.assertEqual(donnees['manque'], 30000)
+
+    def test_tous_les_agents(self):
+        donnees = self._recherche('0')
+        self.assertEqual(donnees['a_verser'], 430000 + 999000)
+        self.assertEqual(donnees['verse'], 400000)
+
+
+class BilanAvanceVenteCreditTests(ControleCaissierVersementGerantTests):
+    """Bilan : l'avance payée lors d'une vente à crédit ne doit être comptée
+    qu'une fois dans la caisse (elle l'était deux fois)."""
+
+    def test_caisse_du_bilan(self):
+        response = self.client.post(reverse('rechercheBilan'), {
+            'idUser': self.caissier.id, 'dateDebut': '2026-11-20', 'dateFin': '2026-11-20',
+        })
+        self.assertEqual(response.json()['caisse'], 430000)

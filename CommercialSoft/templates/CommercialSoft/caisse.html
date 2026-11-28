@@ -78,6 +78,10 @@
                 <h3>{{banque}} <sup style="font-size: 20px"> GNF</sup></h3>
 
                 <p>Espece/Banque</p>
+                <small title="Argent disponible chez le patron">
+                  Versé {{ detail_banque.versement_gerant }} − achats comptant {{ detail_banque.achats_comptant }}
+                  − paiements fournisseurs {{ detail_banque.payement_fournisseur }} − décaissements {{ detail_banque.decaissement }}
+                </small>
               </div>
               <div class="icon">
                 <i class="fas fa-money-bill-wave"></i>
