@@ -83,6 +83,29 @@ def _parse_tuple(s, i):
         raise ValueError(f"Caractere inattendu a l'offset {i}: {s[i]!r}")
 
 
+class LigneDump(dict):
+    """Ligne d'un INSERT : acces aux colonnes sans tenir compte des
+    majuscules, comme MySQL (`Matricule` et `matricule` designent la meme
+    colonne ; selon la version de l'ancienne application, le dump n'emploie
+    pas la meme casse)."""
+
+    def __init__(self, paires):
+        super().__init__(paires)
+        self._par_minuscule = {cle.lower(): cle for cle in self}
+
+    def _cle(self, cle):
+        return self._par_minuscule.get(cle.lower(), cle) if isinstance(cle, str) else cle
+
+    def __getitem__(self, cle):
+        return super().__getitem__(self._cle(cle))
+
+    def __contains__(self, cle):
+        return super().__contains__(self._cle(cle))
+
+    def get(self, cle, defaut=None):
+        return super().get(self._cle(cle), defaut)
+
+
 def iter_insert_rows(sql_text, table_name):
     """Genere un dict {colonne: valeur} par ligne inseree dans `table_name`
     via une ou plusieurs instructions INSERT INTO du dump."""
@@ -104,7 +127,7 @@ def iter_insert_rows(sql_text, table_name):
                 raise ValueError(
                     f"{table_name} : {len(values)} valeurs pour {len(columns)} colonnes"
                 )
-            yield dict(zip(columns, values))
+            yield LigneDump(zip(columns, values))
             while sql_text[i] in " \t\r\n":
                 i += 1
             if sql_text[i] == ",":

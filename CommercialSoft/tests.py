@@ -1716,3 +1716,72 @@ class CoherenceDettesClientsCaisseSituationTests(TestCase):
         self.assertIn("situation des clients : 500 000", texte)
         self.assertIn("Écart                                  : 1 000 000", texte)
         self.assertIn("1 prêt(s) sans client", texte)
+
+
+class ImportLegacyApharTests(TestCase):
+    """Import d'une base de l'ancienne application C# (dump « apphar »).
+    Dump fictif reprenant les variantes rencontrées chez un client : casse des
+    colonnes différente (`Matricule`, `commentaire`), quantité totale entrée
+    négative, même libellé pour deux produits différents."""
+
+    DUMP = """
+INSERT INTO `utilisateur` (`CODEU`, `NOMPRENOMU`, `LOGIN`, `PWD`, `Activer`, `type`, `Id_entreprise`, `SALAIRE`) VALUES
+(1, 'Vendeur Test', 'vendeur_legacy', 'x', 'Oui', 'Administrateur', 1, 0);
+INSERT INTO `societe` (`NUMERO`, `NOM`, `ADRESSE`) VALUES (1, 'Societe A', 'Conakry');
+INSERT INTO `client` (`CodeCl`, `Nom`, `Sexe`, `Tel`, `Adresse`, `Email`, `Societe`, `Matricule`, `Pourcentage`, `detteMaximal`) VALUES
+(1, 'Client Legacy', 'F', 620000000, 'Kaloum', '', 1, 'M-01', 0, 0);
+INSERT INTO `typemed` (`CODET`, `NOMT`) VALUES (1, 'Comprime');
+INSERT INTO `produit` (`CODEP`, `CODET`, `LIBP`, `QTEP`, `PRXGP`, `PRXDP`, `DATEENGP`, `DATEPERP`, `OBS`, `Seuil`, `PRXACHAT`, `QteTotalEntrer`) VALUES
+('P1', 1, 'PARACETAMOL', 10, 900, 1000, '2025-01-01', '2027-01-01', '', 0, 500, -3),
+('P2', 1, 'PATTE', 5, 900, 1000, '2025-01-01', '2027-01-01', '', 0, 500, 5),
+('P3', 1, 'PATTE', 4, 900, 1000, '2025-01-01', '2027-01-01', '', 0, 500, 4);
+INSERT INTO `vente` (`CODEV`, `CODEPHAR`, `CODEU`, `REMISEV`, `MONTANTV`, `DATEV`, `TypeV`, `CodeCl`, `MontantAchat`, `typePayement`, `NomClient`) VALUES
+(1, 1, 1, 0, 3000, '2025-06-01', 'Detail', 1, 1500, 'Pret', 'Client Legacy');
+INSERT INTO `consommer` (`CODEP`, `CODEV`, `QTEV`, `DATEV`, `prixVente`, `QteNonPayer`) VALUES
+('P3', 1, 3, '2025-06-01', 1000, 0);
+INSERT INTO `pret` (`CODEPR`, `CODEU`, `NUMCLI`, `MTNTPR`, `DATEPR`, `DATEECH`, `PAYER`, `NumVente`, `NOMCLI`, `numService`, `commentaire`) VALUES
+(1, 1, 1, '3000', '2025-06-01', '2025-07-01', 'Non', 1, 'Client Legacy', 0, 'a payer fin juin');
+"""
+
+    def setUp(self):
+        import os
+        import tempfile
+        self.entreprise = Entreprise.objects.create(nom="Boutique Legacy", ville="Conakry")
+        fd, self.chemin = tempfile.mkstemp(suffix=".sql")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(self.DUMP)
+        self.addCleanup(os.remove, self.chemin)
+
+    def _importer(self, **options):
+        from io import StringIO
+        from django.core.management import call_command
+        sortie = StringIO()
+        call_command('import_legacy_apphar', self.chemin, entreprise="Boutique Legacy", stdout=sortie, **options)
+        return sortie.getvalue()
+
+    def test_colonnes_avec_une_autre_casse(self):
+        from .models import PretClient
+        self._importer()
+        self.assertEqual(Client.all_objects.get(entreprise=self.entreprise).matricule, "M-01")
+        self.assertEqual(PretClient.all_objects.get(entreprise=self.entreprise).commentaire, "a payer fin juin")
+
+    def test_quantite_totale_negative_ramenee_a_zero(self):
+        sortie = self._importer()
+        produit = Produit.all_objects.get(entreprise=self.entreprise, libelle="PARACETAMOL")
+        self.assertEqual(produit.quantiteTotal, 0)
+        self.assertEqual(produit.quantite, 10)
+        self.assertIn("quantité totale entrée négative", sortie)
+
+    def test_meme_libelle_deux_produits_differents_gardes_separes(self):
+        sortie = self._importer()
+        patte = Produit.all_objects.get(entreprise=self.entreprise, libelle="PATTE")
+        patte2 = Produit.all_objects.get(entreprise=self.entreprise, libelle="PATTE (2)")
+        self.assertEqual((patte.codebare, patte.quantite), ("P2", 5))
+        self.assertEqual((patte2.codebare, patte2.quantite), ("P3", 4))
+        # La vente du produit P3 est bien rattachée au second produit
+        self.assertEqual(CommandeProduit.all_objects.get(entreprise=self.entreprise).produit, patte2)
+        self.assertIn("PATTE (2)", sortie)
+
+    def test_dry_run_necrit_rien(self):
+        self._importer(dry_run=True)
+        self.assertFalse(Produit.all_objects.filter(entreprise=self.entreprise).exists())
