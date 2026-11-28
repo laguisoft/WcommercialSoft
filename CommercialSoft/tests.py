@@ -1638,3 +1638,61 @@ class DetailFournisseurFiltreDatesTests(TestCase):
         self.assertEqual(len(response.context['dettes']), 0)
         self.assertEqual(response.context['total_payement'], "500")
         self.assertContains(response, "Aucune ligne disponible")
+
+
+class CoherenceDettesClientsCaisseSituationTests(TestCase):
+    """Le total des dettes clients doit être le même dans la caisse et dans
+    la situation des clients, même après la suppression d'un client (ses
+    paiements étaient effacés mais ses prêts gardés sans client, ce qui
+    gonflait la caisse)."""
+
+    def setUp(self):
+        from .models import PretClient, VersementClient
+        User = get_user_model()
+        self.entreprise = Entreprise.objects.create(nom="Boutique Coherence", ville="Conakry")
+        self.user = User.objects.create_user(username="admin_coh", password="secret123", entreprise=self.entreprise)
+        groupe, _ = Group.objects.get_or_create(name="Administrateur")
+        self.user.groups.add(groupe)
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="CommercialSoft"))
+        self.client.login(username="admin_coh", password="secret123")
+        e = self.entreprise
+        self.supprime = Client.objects.create(entreprise=e, nom="Ancien client", pourcentage=0, detteMaximale=0)
+        PretClient.objects.create(entreprise=e, client=self.supprime, montant=1000000, user=self.user)
+        VersementClient.objects.create(entreprise=e, client=self.supprime, montant=900000, user=self.user)
+        self.actuel = Client.objects.create(entreprise=e, nom="Client actuel", pourcentage=0, detteMaximale=0)
+        PretClient.objects.create(entreprise=e, client=self.actuel, montant=500000, user=self.user)
+        # Suppression « à l'ancienne » (avant le blocage) : prêt gardé sans client, paiement effacé
+        self.supprime.delete()
+
+    def test_caisse_et_situation_identiques(self):
+        caisse = self.client.get(reverse('caisse'))
+        situation = self.client.post(reverse('commerce_rechercheClient'), {'idClient': '0'}).json()
+        self.assertEqual(caisse.context['dette_client'], "500 000")
+        self.assertEqual(situation['total_balance'], 500000)
+        self.assertEqual(sum(c['balance'] for c in situation['clients']), 500000)
+
+    def test_caisse_signale_les_prets_sans_client(self):
+        caisse = self.client.get(reverse('caisse'))
+        self.assertEqual(caisse.context['prets_orphelins_nombre'], 1)
+        self.assertContains(caisse, "1 prêt(s) sans client (1 000 000 GNF)")
+
+    def test_suppression_dun_client_avec_historique_refusee(self):
+        response = self.client.get(reverse('commerce_supClient', args=[self.actuel.id]), follow=True)
+        self.assertTrue(Client.objects.filter(pk=self.actuel.pk).exists())
+        self.assertContains(response, "Impossible de supprimer")
+
+    def test_suppression_dun_client_sans_historique_autorisee(self):
+        vide = Client.objects.create(entreprise=self.entreprise, nom="Sans historique", pourcentage=0, detteMaximale=0)
+        self.client.get(reverse('commerce_supClient', args=[vide.id]))
+        self.assertFalse(Client.objects.filter(pk=vide.pk).exists())
+
+    def test_commande_de_diagnostic(self):
+        from io import StringIO
+        from django.core.management import call_command
+        sortie = StringIO()
+        call_command('diagnostic_dettes_clients', entreprise="Boutique Coherence", details=True, stdout=sortie)
+        texte = sortie.getvalue()
+        self.assertIn("ancien calcul caisse : 1 500 000", texte)
+        self.assertIn("situation des clients : 500 000", texte)
+        self.assertIn("Écart                                  : 1 000 000", texte)
+        self.assertIn("1 prêt(s) sans client", texte)

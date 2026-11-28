@@ -2693,6 +2693,29 @@ def totaux_dette_client(client):
     }
 
 
+def totaux_dettes_clients():
+    """Total des dettes clients de l'entreprise courante, calculé comme la
+    situation des clients : somme des soldes (prêts − paiements −
+    annulations) des clients existants. Source unique pour la caisse et la
+    situation client.
+
+    Les prêts sans client (client supprimé : ses paiements et annulations
+    ont été effacés avec lui, mais ses prêts gardés) ne sont pas comptés :
+    ils gonflaient la caisse sans apparaître nulle part ailleurs. Leur
+    montant est renvoyé à part pour être signalé."""
+    def somme(qs):
+        return qs.aggregate(total=Sum('montant'))['total'] or 0
+    prets = somme(PretClient.objects.filter(client__isnull=False))
+    versements = somme(VersementClient.objects.all())
+    annulations = somme(AnnulationDetteClient.objects.all())
+    orphelins = PretClient.objects.filter(client__isnull=True)
+    return {
+        'total': prets - versements - annulations,
+        'orphelins_montant': somme(orphelins),
+        'orphelins_nombre': orphelins.count(),
+    }
+
+
 @login_required
 @permission_required('CommercialSoft.view_versementclient')
 def imprimer_recu_versement(request, versement_id):
@@ -3502,7 +3525,15 @@ def recherche_client(request):
             total_annulation_calc=Coalesce(Subquery(annulation_sq, output_field=BigIntegerField()), 0),
         )
 
-        if not numero:
+        # Total calculé sur TOUS les clients concernés (pas seulement les
+        # lignes affichées, limitées à MAX_RESULTATS_RECHERCHE) ; même calcul
+        # que la caisse.
+        if numero:
+            client_unique = clients.first()
+            total_balance = (client_unique.total_pret_calc - client_unique.total_versement_calc
+                             - client_unique.total_annulation_calc) if client_unique else 0
+        else:
+            total_balance = totaux_dettes_clients()['total']
             clients = clients[:MAX_RESULTATS_RECHERCHE]
 
         # Construire une réponse JSON
@@ -3525,7 +3556,7 @@ def recherche_client(request):
             for client in clients
         ]
 
-        return JsonResponse({"clients": clients_data})
+        return JsonResponse({"clients": clients_data, "total_balance": total_balance})
 
     return JsonResponse({"error": "Requête invalide"}, status=400)
 
@@ -3538,6 +3569,11 @@ def recherche_client(request):
 @permission_required('CommercialSoft.delete_client')
 def client_delete(request, pk):
     client = get_object_or_404(Client, pk=pk)
+    if client.prets.exists() or client.versements.exists() or client.annulations.exists():
+        # Supprimer le client effacerait ses paiements et annulations mais
+        # garderait ses prêts sans client : la dette réapparaîtrait en caisse.
+        messages.error(request, f"Impossible de supprimer « {client.nom} » : il a des prêts, paiements ou annulations enregistrés.")
+        return redirect('commerce_client')
     try:
         client.delete()
         messages.success(request, "client supprimée avec succès!")
@@ -5104,11 +5140,9 @@ def caisse(request):
     payement_fournisseur=VersementFournisseur.objects.aggregate(total=Sum('montant'))['total'] or 0
     solde_fournisseur=dette_fournisseur-payement_fournisseur
 
-    # solde client
-    pret_client=PretClient.objects.aggregate(total=Sum('montant'))['total'] or 0
-    versement_client=VersementClient.objects.aggregate(total=Sum('montant'))['total'] or 0
-    annulation_client=AnnulationDetteClient.objects.aggregate(total=Sum('montant'))['total'] or 0
-    solde_client=pret_client-versement_client-annulation_client
+    # solde client : même calcul que la situation des clients
+    dettes_clients = totaux_dettes_clients()
+    solde_client = dettes_clients['total']
 
     # depense
     #depense=Depense.objects.aggregate(total=Sum(F('quantite') * F('prix')))['total'] or 0
@@ -5140,6 +5174,8 @@ def caisse(request):
     return render(request, 'CommercialSoft/caisse.html',{
         'stock': separateur(valeur_stock),
         'dette_client': separateur(solde_client),
+        'prets_orphelins_montant': separateur(dettes_clients['orphelins_montant']),
+        'prets_orphelins_nombre': dettes_clients['orphelins_nombre'],
         'client_stock': separateur(client_stock),
         'banque': separateur(banque),
         'solde_general':separateur(solde_general),

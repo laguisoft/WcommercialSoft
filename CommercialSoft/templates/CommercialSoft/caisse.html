@@ -42,6 +42,12 @@
                 <h3>{{dette_client}} <sup style="font-size: 20px"> GNF</sup></h3>
 
                 <p>Dettes clients</p>
+                {% if prets_orphelins_nombre %}
+                  <small title="Prêts dont le client a été supprimé : non comptés, comme dans la situation des clients.">
+                    <i class="fas fa-exclamation-triangle"></i>
+                    Non compté : {{ prets_orphelins_nombre }} prêt(s) sans client ({{ prets_orphelins_montant }} GNF)
+                  </small>
+                {% endif %}
               </div>
               <div class="icon">
                 <i class="fas fa-hand-holding-usd"></i>

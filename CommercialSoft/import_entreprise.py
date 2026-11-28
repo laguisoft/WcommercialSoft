@@ -494,9 +494,15 @@ def executer(paquet, entreprise, mapping_utilisateurs, importe_par):
 
     for obj in groupes.get('commercialsoft.pretclient', []):
         f = obj['fields']
+        client = client_map.get(f.get('client'))
+        if not client:
+            # Comme pour les versements : un prêt sans client serait compté
+            # dans la caisse sans apparaître dans la situation des clients.
+            compte('commercialsoft.pretclient', rapport['ignores'])
+            continue
         PretClient.objects.create(
             entreprise=entreprise,
-            client=client_map.get(f.get('client')),
+            client=client,
             montant=f['montant'], date=f['date'], dateEcheance=f['dateEcheance'], payer=f.get('payer', 'Non'),
             commande=commande_map.get(f.get('commande')),
             user=users_map[f['user']],

@@ -235,9 +235,8 @@
                         </td>
                     </tr>
               `);
-              montantBalance +=data.balance;
             });
-            $('#montantBalance').html("Total balance : "+ montantBalance.toLocaleString());
+            $('#montantBalance').html("Total balance : "+ Number(response.total_balance || 0).toLocaleString());
           } else {
             patientsTable.append('<tr><td colspan="14" class="text-center">Aucun ligne trouvée.</td></tr>');
           }
