@@ -3569,13 +3569,23 @@ def recherche_client(request):
 @permission_required('CommercialSoft.delete_client')
 def client_delete(request, pk):
     client = get_object_or_404(Client, pk=pk)
-    if client.prets.exists() or client.versements.exists() or client.annulations.exists():
-        # Supprimer le client effacerait ses paiements et annulations mais
-        # garderait ses prêts sans client : la dette réapparaîtrait en caisse.
-        messages.error(request, f"Impossible de supprimer « {client.nom} » : il a des prêts, paiements ou annulations enregistrés.")
+    solde = totaux_dette_client(client)['solde']
+    if solde != 0:
+        messages.error(
+            request,
+            f"Impossible de supprimer « {client.nom} » : son solde est de {separateur(solde)} GNF. "
+            "Il doit être à 0 (dette entièrement payée ou annulée).",
+        )
         return redirect('commerce_client')
     try:
-        client.delete()
+        with transaction.atomic():
+            # Solde nul : on efface tout son historique de dette (prêts,
+            # paiements, annulations). Les prêts ne doivent pas rester sans
+            # client, sinon ils réapparaîtraient comme dette non rattachée.
+            client.prets.all().delete()
+            client.versements.all().delete()
+            client.annulations.all().delete()
+            client.delete()
         messages.success(request, "client supprimée avec succès!")
     except IntegrityError:
         messages.error(request, "Erreur: Ce client est liée à d'autres entités et ne peut pas être supprimée.")

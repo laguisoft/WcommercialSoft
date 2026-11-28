@@ -1676,10 +1676,30 @@ class CoherenceDettesClientsCaisseSituationTests(TestCase):
         self.assertEqual(caisse.context['prets_orphelins_nombre'], 1)
         self.assertContains(caisse, "1 prêt(s) sans client (1 000 000 GNF)")
 
-    def test_suppression_dun_client_avec_historique_refusee(self):
+    def test_suppression_refusee_si_solde_non_nul(self):
         response = self.client.get(reverse('commerce_supClient', args=[self.actuel.id]), follow=True)
         self.assertTrue(Client.objects.filter(pk=self.actuel.pk).exists())
-        self.assertContains(response, "Impossible de supprimer")
+        self.assertContains(response, "son solde est de 500 000 GNF")
+
+    def test_suppression_refusee_si_client_a_trop_paye(self):
+        from .models import VersementClient
+        VersementClient.objects.create(entreprise=self.entreprise, client=self.actuel, montant=600000, user=self.user)
+        self.client.get(reverse('commerce_supClient', args=[self.actuel.id]))
+        self.assertTrue(Client.objects.filter(pk=self.actuel.pk).exists())
+
+    def test_suppression_avec_solde_nul_efface_tout_lhistorique(self):
+        from .models import AnnulationDetteClient, PretClient, VersementClient
+        VersementClient.objects.create(entreprise=self.entreprise, client=self.actuel, montant=300000, user=self.user)
+        AnnulationDetteClient.objects.create(entreprise=self.entreprise, client=self.actuel, montant=200000, motif="x", user=self.user)
+        avant = self.client.get(reverse('caisse')).context['dette_client']
+        self.client.get(reverse('commerce_supClient', args=[self.actuel.id]))
+        self.assertFalse(Client.objects.filter(pk=self.actuel.pk).exists())
+        self.assertFalse(PretClient.objects.filter(montant=500000).exists())
+        self.assertFalse(VersementClient.objects.filter(montant=300000).exists())
+        self.assertFalse(AnnulationDetteClient.objects.exists())
+        caisse = self.client.get(reverse('caisse'))
+        self.assertEqual(caisse.context['dette_client'], avant)
+        self.assertEqual(caisse.context['prets_orphelins_nombre'], 1)  # seulement l'ancien prêt orphelin du setUp
 
     def test_suppression_dun_client_sans_historique_autorisee(self):
         vide = Client.objects.create(entreprise=self.entreprise, nom="Sans historique", pourcentage=0, detteMaximale=0)
