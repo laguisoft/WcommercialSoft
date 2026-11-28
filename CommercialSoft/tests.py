@@ -1785,3 +1785,89 @@ INSERT INTO `pret` (`CODEPR`, `CODEU`, `NUMCLI`, `MTNTPR`, `DATEPR`, `DATEECH`, 
     def test_dry_run_necrit_rien(self):
         self._importer(dry_run=True)
         self.assertFalse(Produit.all_objects.filter(entreprise=self.entreprise).exists())
+
+
+class ImportAncienneApplicationPageTests(TestCase):
+    """Paramétrage > Importer depuis l'ancienne application (C#) : essai à
+    blanc puis import réel, depuis l'application (super-administrateur)."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from django.test import override_settings
+        dossier = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, dossier, ignore_errors=True)
+        reglage = override_settings(IMPORT_TEMP_DIR=dossier)
+        reglage.enable()
+        self.addCleanup(reglage.disable)
+        self.dossier = dossier
+        User = get_user_model()
+        self.cible = Entreprise.objects.create(nom="Boutique Legacy", ville="Conakry")
+        self.courante = Entreprise.objects.create(nom="Boutique Courante", ville="Kindia")
+        Produit.objects.create(entreprise=self.courante, libelle="PARACETAMOL", quantite=1, prixAchat=1, prixEnGros=1, prixDetail=1)
+        User.objects.create_superuser(username="root_legacy", password="secret123")
+        self.client.login(username="root_legacy", password="secret123")
+        # Le super-administrateur navigue une AUTRE entreprise que la cible
+        self.client.post(reverse('choisir_entreprise'), data={'entreprise_id': self.courante.id})
+        self.url = reverse('importAncienneApplication')
+
+    def _fichier(self, encodage="utf-8"):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return SimpleUploadedFile("apphar.sql", ImportLegacyApharTests.DUMP.encode(encodage), content_type="application/sql")
+
+    def _essai(self, **extra):
+        return self.client.post(self.url, {'etape': '1', 'fichier': self._fichier(), 'entreprise_id': self.cible.id, **extra})
+
+    def test_page_reservee_au_super_administrateur(self):
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        User = get_user_model()
+        User.objects.create_user(username="simple_legacy", password="x", entreprise=self.courante)
+        self.client.login(username="simple_legacy", password="x")
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_essai_a_blanc_puis_import_reel(self):
+        import os
+        essai = self._essai()
+        self.assertEqual(essai.status_code, 200)
+        self.assertContains(essai, "DRY RUN")
+        self.assertContains(essai, "Lancer l'import réel")
+        self.assertFalse(Produit.all_objects.filter(entreprise=self.cible).exists())
+
+        fin = self.client.post(self.url, {
+            'etape': '2', 'token': essai.context['token'], 'nom_fichier': 'apphar.sql', 'entreprise_id': self.cible.id,
+        })
+        self.assertContains(fin, "Import terminé")
+        self.assertContains(fin, "vendeur_legacy : ")  # mot de passe temporaire affiché
+        # Le produit PARACETAMOL de l'entreprise courante n'a pas été réutilisé : créé dans la cible
+        self.assertTrue(Produit.all_objects.filter(entreprise=self.cible, libelle="PARACETAMOL").exists())
+        self.assertEqual(Produit.all_objects.filter(entreprise=self.courante).count(), 1)
+        self.assertEqual(CommandeProduit.all_objects.filter(entreprise=self.cible).count(), 1)
+        self.assertEqual(os.listdir(self.dossier), [])
+
+    def test_identifiant_deja_utilise_puis_partage(self):
+        User = get_user_model()
+        User.objects.create_user(username="vendeur_legacy", password="x", entreprise=self.courante)
+        essai = self._essai()
+        self.assertContains(essai, "existe deja")
+        self.assertNotContains(essai, "Lancer l'import réel")
+        nouvel_essai = self.client.post(self.url, {
+            'etape': '1', 'token': essai.context['token'], 'nom_fichier': 'apphar.sql',
+            'entreprise_id': self.cible.id, 'partages': 'vendeur_legacy',
+        })
+        self.assertContains(nouvel_essai, "DRY RUN")
+        self.assertContains(nouvel_essai, "acces supplementaire")
+
+    def test_fichier_latin1_accepte(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        contenu = ImportLegacyApharTests.DUMP.replace("Kaloum", "Kaloum Entrée").encode("latin-1")
+        essai = self.client.post(self.url, {
+            'etape': '1', 'fichier': SimpleUploadedFile("apphar.sql", contenu), 'entreprise_id': self.cible.id,
+        })
+        self.assertContains(essai, "DRY RUN")
+
+    def test_entreprise_avec_des_ventes_bloquee(self):
+        from .models import Commande
+        Commande.all_objects.create(entreprise=self.cible, user=get_user_model().objects.get(username="root_legacy"), montant=1, montantAchat=1)
+        essai = self._essai()
+        self.assertContains(essai, "a déjà des ventes")
+        self.assertNotContains(essai, "Lancer l'import réel")

@@ -144,8 +144,14 @@ class Command(BaseCommand):
             renommages[ancien.strip()] = nouveau.strip()
         logins_partages = {l.strip() for l in options['partage_utilisateur']}
 
-        with open(options['dump_path'], encoding='utf-8') as fichier:
-            sql = fichier.read()
+        with open(options['dump_path'], 'rb') as fichier:
+            brut = fichier.read()
+        try:
+            sql = brut.decode('utf-8')
+        except UnicodeDecodeError:
+            # Les anciennes bases sont en latin1 : export phpMyAdmin parfois
+            # dans cet encodage plutôt qu'en UTF-8.
+            sql = brut.decode('latin-1')
 
         def lignes(table):
             return list(iter_insert_rows(sql, table))

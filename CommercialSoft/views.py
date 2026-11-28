@@ -5769,6 +5769,116 @@ def import_entreprise_view(request):
 
 
 
+#---------- Import depuis l'ancienne application C# (dump « apphar ») ---------------------
+def _executer_import_apphar(chemin, entreprise, dry_run, renommages, partages):
+    """Lance la commande import_legacy_apphar et renvoie (succès, rapport).
+    L'entreprise cible est forcée comme entreprise courante pendant l'import :
+    sinon le filtrage automatique sur l'entreprise choisie par le
+    super-administrateur se combinerait aux filtres de la commande et
+    fausserait la détection des doublons."""
+    from io import StringIO
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
+    from tenants.managers import get_current_entreprise, set_current_entreprise
+
+    sortie = StringIO()
+    precedente = get_current_entreprise()
+    set_current_entreprise(entreprise)
+    try:
+        call_command(
+            'import_legacy_apphar', chemin,
+            entreprise=entreprise.nom, dry_run=dry_run,
+            rename_login=renommages, partage_utilisateur=partages,
+            stdout=sortie, no_color=True,
+        )
+        return True, sortie.getvalue()
+    except CommandError as e:
+        return False, str(e)
+    except Exception as e:
+        return False, f"Import interrompu, rien n'a été enregistré : {e}"
+    finally:
+        set_current_entreprise(precedente)
+
+
+def _options_import_apphar(request):
+    renommages = [
+        ligne.strip() for ligne in (request.POST.get('renommages') or '').splitlines()
+        if ':' in ligne
+    ]
+    partages = [
+        login.strip() for login in (request.POST.get('partages') or '').replace(';', ',').split(',')
+        if login.strip()
+    ]
+    return renommages, partages
+
+
+@superadmin_required
+def import_ancienne_application_view(request):
+    """Paramétrage > Importer depuis l'ancienne application (C#) : 1) fichier
+    .sql + entreprise -> essai à blanc et rapport ; 2) confirmation -> import
+    réel (mots de passe temporaires des comptes créés affichés une fois)."""
+    import os
+    import uuid
+    from django.conf import settings
+    from tenants.models import Entreprise
+
+    entreprises = Entreprise.objects.all().order_by('nom')
+    contexte = {'entreprises': entreprises}
+    if request.method != "POST":
+        return render(request, 'CommercialSoft/import_ancienne_application.html', contexte)
+
+    renommages, partages = _options_import_apphar(request)
+    entreprise = get_object_or_404(Entreprise, pk=request.POST.get('entreprise_id') or 0)
+    contexte.update({
+        'entreprise': entreprise,
+        'renommages': request.POST.get('renommages', ''),
+        'partages': request.POST.get('partages', ''),
+    })
+
+    if request.POST.get('etape') == '2':
+        chemin = _chemin_temp_import(request.POST.get('token'), 'wcs_apphar_', '.sql')
+        if chemin is None or not os.path.exists(chemin):
+            messages.error(request, "Session d'import expirée ou invalide, veuillez recommencer.")
+            return redirect('importAncienneApplication')
+        succes, rapport = _executer_import_apphar(chemin, entreprise, False, renommages, partages)
+        if succes:
+            os.remove(chemin)
+            contexte.update({'rapport': rapport, 'termine': True})
+        else:
+            contexte.update({'erreur': rapport, 'token': request.POST.get('token'), 'nom_fichier': request.POST.get('nom_fichier')})
+        return render(request, 'CommercialSoft/import_ancienne_application.html', contexte)
+
+    # Étape 1 : enregistrement du fichier puis essai à blanc
+    fichier = request.FILES.get('fichier')
+    token = request.POST.get('token')
+    chemin = _chemin_temp_import(token, 'wcs_apphar_', '.sql') if token else None
+    if fichier:
+        token = uuid.uuid4().hex
+        chemin = _chemin_temp_import(token, 'wcs_apphar_', '.sql')
+        try:
+            _nettoyer_temp_import()
+            os.makedirs(settings.IMPORT_TEMP_DIR, exist_ok=True)
+            with open(chemin, 'wb') as sortie:
+                for morceau in fichier.chunks():
+                    sortie.write(morceau)
+        except OSError as e:
+            messages.error(request, f"Impossible d'enregistrer le fichier ({e.strerror or e}). L'espace disque du serveur est peut-être plein.")
+            return redirect('importAncienneApplication')
+        nom_fichier = fichier.name
+    elif chemin and os.path.exists(chemin):
+        nom_fichier = request.POST.get('nom_fichier')  # nouvel essai avec d'autres options
+    else:
+        messages.error(request, "Veuillez choisir le fichier .sql de l'ancienne application.")
+        return redirect('importAncienneApplication')
+
+    succes, rapport = _executer_import_apphar(chemin, entreprise, True, renommages, partages)
+    contexte.update({'token': token, 'nom_fichier': nom_fichier})
+    contexte['rapport' if succes else 'erreur'] = rapport
+    if succes:
+        contexte['deja_des_ventes'] = Commande.all_objects.filter(entreprise=entreprise).exists()
+    return render(request, 'CommercialSoft/import_ancienne_application.html', contexte)
+
+
 #---------- Sauvegarde / restauration de toute la base (SaaS) ---------------------------
 @superadmin_required
 def sauvegarde_view(request):
