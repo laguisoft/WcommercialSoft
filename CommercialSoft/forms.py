@@ -133,6 +133,27 @@ class LivraisonProduitForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['produit'].queryset = Produit.objects.all()
+        # Le champ est saisi en MM/AA : DateField le refusait (« Saisissez une date valide »)
+        self.fields['peremption'] = forms.CharField(
+            required=False, widget=self._meta.widgets['peremption'], label=self.fields['peremption'].label,
+        )
+        if self.instance and self.instance.pk and self.instance.peremption:
+            self.initial['peremption'] = self.instance.peremption.strftime('%m/%y')
+
+    def clean_peremption(self):
+        """Accepte MM/AA (saisie) ou AAAA-MM-JJ (déjà converti) ; vide = pas de date."""
+        import datetime
+        import re
+        valeur = (self.cleaned_data.get('peremption') or '').strip()
+        if not valeur:
+            return None
+        m = re.fullmatch(r'(\d{1,2})/(\d{2})', valeur)
+        if m and 1 <= int(m.group(1)) <= 12:
+            return datetime.date(2000 + int(m.group(2)), int(m.group(1)), 1)
+        try:
+            return datetime.date.fromisoformat(valeur)
+        except ValueError:
+            raise forms.ValidationError("La date de péremption doit être au format MM/AA.")
 
 
 

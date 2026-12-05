@@ -368,6 +368,7 @@ inputR.addEventListener("keydown", function (e) {
 
 document.addEventListener("keydown", function (e) {
   if (e.key !== "Enter") return;
+  if (window.Swal && Swal.isVisible()) return;  // Entrée appartient à la fenêtre d'avertissement
   e.preventDefault();
   const items = sugR.getElementsByTagName("li");
 
@@ -604,7 +605,15 @@ document.getElementById("idAjouter").addEventListener("click", function(e){
   ajouterLigneReception();
 });
 
-function ajouterLigneReception(p = null) {
+// "03/25" : périmé si le mois est déjà passé (un produit reste valable jusqu'à la fin de son mois)
+function peremptionDepassee(mmaa) {
+  const m = /^(\d{2})\/(\d{2})$/.exec(mmaa || "");
+  if (!m) return false;
+  const maintenant = new Date();
+  return (2000 + parseInt(m[2], 10)) * 12 + parseInt(m[1], 10) < maintenant.getFullYear() * 12 + maintenant.getMonth() + 1;
+}
+
+function ajouterLigneReception(p = null, malgrePeremption = false) {
   if (!p) p = produitSelectionneR;
   if (!p) { toastr.error("Sélectionnez un produit !"); return; }
 
@@ -633,6 +642,22 @@ function ajouterLigneReception(p = null) {
 
   if (!categorieID && categorieNom.trim() !== "") {
     toastr.warning("Veuillez choisir une catégorie valide dans la liste !");
+    return;
+  }
+
+  if (!malgrePeremption && peremptionDepassee(per)) {
+    Swal.fire({
+      icon: "warning",
+      title: "Date de péremption dépassée",
+      html: `<b>${p.libelle}</b> : la date de péremption <b>${per}</b> est déjà passée.<br>Voulez-vous quand même l'ajouter ?`,
+      showCancelButton: true,
+      confirmButtonText: "Ajouter quand même",
+      cancelButtonText: "Corriger la date",
+      focusCancel: true,
+    }).then((r) => {
+      if (r.value || r.isConfirmed) ajouterLigneReception(p, true);
+      else { peremptionR.focus(); peremptionR.select(); }
+    });
     return;
   }
 

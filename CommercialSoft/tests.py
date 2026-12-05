@@ -2534,3 +2534,28 @@ class InventaireComptageTests(TestCase):
         from .models import Inventaire
         inv, _ = self._cloturer_avec(non_comptes="valeur", valeur_non_comptes="")
         self.assertEqual(inv.statut, Inventaire.OUVERT)
+
+
+class DetailReceptionPeremptionTests(TestCase):
+    """Ajout d'un produit dans le détail d'une réception : la péremption est
+    saisie en MM/AA (refusée avant par le DateField, la ligne n'était pas enregistrée)."""
+
+    def setUp(self):
+        import datetime
+        self.date = datetime.date
+        self.entreprise = Entreprise.objects.create(nom="Boutique Détail", ville="Conakry")
+        user = get_user_model().objects.create_user(username="gest_detail", password="secret123", entreprise=self.entreprise)
+        user.groups.add(Group.objects.get_or_create(name="Gestionnaire")[0])
+        user.user_permissions.add(*Permission.objects.filter(codename__in=["view_livraison", "view_livraisonproduit"]))
+        self.client.login(username="gest_detail", password="secret123")
+        f = Fournisseur.objects.create(entreprise=self.entreprise, nom="F", adresse="x", telephone="620000000")
+        self.livraison = Livraison.objects.create(entreprise=self.entreprise, fournisseur=f, montant=0)
+        self.produit = Produit.objects.create(entreprise=self.entreprise, libelle="Amox", quantite=1,
+                                              prixAchat=1, prixEnGros=1, prixDetail=1)
+
+    def test_ajout_avec_peremption_mm_aa(self):
+        self.client.post(reverse("commerce_detailReception", args=[self.livraison.pk]), {
+            "produit": self.produit.pk, "quantite": 2, "prix": 4000, "prixEnGros": 0, "prixDetail": 4500, "peremption": "03/27",
+        })
+        ligne = LivraisonProduit.all_objects.get(livraison=self.livraison)
+        self.assertEqual(ligne.peremption, self.date(2027, 3, 1))
