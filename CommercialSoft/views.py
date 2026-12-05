@@ -5769,6 +5769,83 @@ def import_entreprise_view(request):
 
 
 
+#---------- Export / import d'une table (copie entre entreprises) ---------------------------
+@superadmin_required
+def export_import_table_view(request):
+    """Paramétrage > Exporter / importer une table : exporte une table de
+    l'entreprise courante en Excel, ou importe un tel fichier dans
+    l'entreprise courante (essai à blanc puis import réel)."""
+    import os
+    import uuid
+    from io import BytesIO
+    from django.conf import settings
+    from django.http import HttpResponse
+    from . import export_table
+
+    entreprise = request.entreprise
+    utilisateurs = utilisateurs_de_entreprise(request).order_by('username')
+    contexte = {'entreprise': entreprise, 'tables': export_table.TABLES, 'utilisateurs': utilisateurs}
+
+    if request.method != "POST":
+        return render(request, 'CommercialSoft/export_import_table.html', contexte)
+
+    action = request.POST.get('action')
+    if action == 'exporter':
+        cle = request.POST.get('table')
+        if cle not in export_table.TABLES_PAR_CLE:
+            messages.error(request, "Choisissez une table à exporter.")
+            return redirect('exportImportTable')
+        flux = BytesIO()
+        export_table.exporter(cle, entreprise, flux)
+        reponse = HttpResponse(flux.getvalue(), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        reponse['Content-Disposition'] = f'attachment; filename="{cle}_{entreprise.slug}_{timezone.localdate():%Y%m%d}.xlsx"'
+        return reponse
+
+    remplacement = utilisateurs.filter(pk=request.POST.get('utilisateur_remplacement') or 0).first()
+    contexte['remplacement_id'] = remplacement.pk if remplacement else ''
+
+    if action == 'confirmer':
+        token = request.POST.get('token')
+        chemin = _chemin_temp_import(token, 'wcs_table_', '.xlsx')
+        if chemin is None or not os.path.exists(chemin):
+            messages.error(request, "Session d'import expirée ou invalide, veuillez recommencer.")
+            return redirect('exportImportTable')
+        rapport = export_table.importer(chemin, entreprise, remplacement, simuler=False)
+        if not rapport['erreurs']:
+            os.remove(chemin)
+        contexte.update({'rapport': rapport, 'termine': not rapport['erreurs'], 'token': token})
+        return render(request, 'CommercialSoft/export_import_table.html', contexte)
+
+    # Essai à blanc (nouveau fichier, ou nouvel essai avec un autre remplaçant)
+    fichier = request.FILES.get('fichier')
+    token = request.POST.get('token')
+    if fichier:
+        token = uuid.uuid4().hex
+        chemin = _chemin_temp_import(token, 'wcs_table_', '.xlsx')
+        try:
+            _nettoyer_temp_import()
+            os.makedirs(settings.IMPORT_TEMP_DIR, exist_ok=True)
+            with open(chemin, 'wb') as sortie:
+                for morceau in fichier.chunks():
+                    sortie.write(morceau)
+        except OSError as e:
+            messages.error(request, f"Impossible d'enregistrer le fichier ({e.strerror or e}). L'espace disque du serveur est peut-être plein.")
+            return redirect('exportImportTable')
+    else:
+        chemin = _chemin_temp_import(token, 'wcs_table_', '.xlsx')
+        if chemin is None or not os.path.exists(chemin):
+            messages.error(request, "Choisissez le fichier Excel à importer.")
+            return redirect('exportImportTable')
+    try:
+        rapport = export_table.importer(chemin, entreprise, remplacement, simuler=True)
+    except export_table.ImportTableInvalide as e:
+        os.remove(chemin)
+        messages.error(request, str(e))
+        return redirect('exportImportTable')
+    contexte.update({'rapport': rapport, 'token': token, 'essai': True})
+    return render(request, 'CommercialSoft/export_import_table.html', contexte)
+
+
 #---------- Import depuis l'ancienne application C# (dump « apphar ») ---------------------
 def _executer_import_apphar(chemin, entreprise, dry_run, renommages, partages):
     """Lance la commande import_legacy_apphar et renvoie (succès, rapport).
