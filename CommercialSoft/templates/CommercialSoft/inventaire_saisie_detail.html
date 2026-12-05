@@ -23,13 +23,14 @@
       </div>
       <div class="card-body p-0">
         <table class="table table-bordered table-striped table-sm mb-0">
-          <thead><tr><th>#</th><th>Produit</th><th class="text-center">Quantité comptée</th>{% if saisie.inventaire.est_ouvert %}<th class="text-center">#</th>{% endif %}</tr></thead>
+          <thead><tr><th>#</th><th>Produit</th><th class="text-center">Quantité comptée</th><th class="text-center">Péremption</th>{% if saisie.inventaire.est_ouvert %}<th class="text-center">#</th>{% endif %}</tr></thead>
           <tbody>
             {% for l in lignes %}
               <tr>
                 <td>{{ forloop.counter }}</td>
                 <td>{{ l.produit.libelle }}</td>
                 <td class="text-center">{{ l.quantite }}</td>
+                <td class="text-center">{{ l.peremption|date:"m/y"|default:"" }}</td>
                 {% if saisie.inventaire.est_ouvert %}
                   <td class="text-center">
                     <form method="post" action="{% url 'inventaireLigneSupprimer' l.pk %}" onsubmit="return confirm('Supprimer cette ligne ?');">
@@ -40,7 +41,7 @@
                 {% endif %}
               </tr>
             {% empty %}
-              <tr><td colspan="4" class="text-center text-muted">Aucune ligne.</td></tr>
+              <tr><td colspan="5" class="text-center text-muted">Aucune ligne.</td></tr>
             {% endfor %}
           </tbody>
         </table>

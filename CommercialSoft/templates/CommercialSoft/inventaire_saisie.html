@@ -49,6 +49,12 @@
           </div>
           <div class="col-md-2">
             <div class="form-group">
+              <label for="peremptionI">Péremption <small class="text-muted">(facultatif)</small></label>
+              <input type="text" class="form-control" id="peremptionI" placeholder="MM/AA" maxlength="5" inputmode="numeric" autocomplete="off">
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="form-group">
               <button class="btn btn-primary w-100" id="btnAjouterI" type="button">Ajouter</button>
             </div>
           </div>
@@ -95,6 +101,7 @@
               <th class="text-center" style="width:10px">#</th>
               <th>Produit</th>
               <th class="text-center" style="width:160px">Quantité comptée</th>
+              <th class="text-center" style="width:120px">Péremption</th>
               <th class="text-center" style="width:40px">#</th>
             </tr>
           </thead>
@@ -122,6 +129,10 @@
   const recherche = document.getElementById("produitSearchI");
   const sugg = document.getElementById("suggestionsI");
   const quantite = document.getElementById("quantiteI");
+  const peremption = document.getElementById("peremptionI");
+  const FORMAT_MMAA = /^(0[1-9]|1[0-2])\/\d{2}$/;
+  // "03/27" -> 202703 (pour garder la date la plus proche)
+  const rangMMAA = (v) => parseInt(v.slice(3) + v.slice(0, 2), 10);
   const selectInv = document.getElementById("inventaireI");
   const dateEl = document.getElementById("dateI");
   const corps = document.getElementById("lignesInventaire");
@@ -172,6 +183,9 @@
   /* ----- Recherche produit ----- */
   function choisir(p) {
     choisi = p; recherche.value = p.libelle; sugg.innerHTML = ""; focus = -1;
+    peremption.value = "";
+    peremption.disabled = p.perissable === false;
+    peremption.placeholder = p.perissable === false ? "Ne périme pas" : "MM/AA";
     quantite.focus(); quantite.select();
   }
 
@@ -202,16 +216,27 @@
       e.preventDefault();
       if (focus > -1 && items[focus]) { items[focus].click(); return; }
       const v = this.value.trim().toLowerCase();
-      // Lecteur de code-barres ou nom exact
+      // Produit déjà choisi : Entrée l'ajoute à la feuille
+      if (choisi && choisi.libelle.toLowerCase() === v) { ajouter(); return; }
+      // Lecteur de code-barres, nom exact, sinon la première suggestion
       const p = produits.find((x) => x.codebare && x.codebare.toLowerCase() === v)
              || produits.find((x) => x.libelle.toLowerCase() === v);
       if (p) choisir(p);
-      else if (items.length === 1) items[0].click();
+      else if (items.length) items[0].click();
     }
   });
 
-  quantite.addEventListener("keydown", function (e) {
+  [quantite, peremption].forEach((champ) => champ.addEventListener("keydown", function (e) {
     if (e.key === "Enter") { e.preventDefault(); ajouter(); }
+  }));
+  // Masque MM/AA
+  peremption.addEventListener("input", function () {
+    let v = this.value.replace(/\D/g, "").slice(0, 4);
+    if (v.length >= 2) {
+      let mm = Math.min(Math.max(parseInt(v.slice(0, 2), 10) || 1, 1), 12);
+      v = String(mm).padStart(2, "0") + (v.length > 2 ? "/" + v.slice(2) : "");
+    }
+    this.value = v;
   });
   document.getElementById("btnAjouterI").addEventListener("click", ajouter);
 
@@ -219,14 +244,19 @@
     if (!choisi) { toastr.error("Sélectionnez un produit !"); recherche.focus(); return; }
     const q = parseInt(quantite.value, 10);
     if (isNaN(q) || q < 0) { toastr.warning("La quantité doit être 0 ou plus."); return; }
+    const per = peremption.disabled ? "" : peremption.value.trim();
+    if (per && !FORMAT_MMAA.test(per)) { toastr.warning("La date de péremption doit être au format MM/AA (ou laissée vide)."); peremption.focus(); return; }
     const exist = feuille.find((l) => l.produit_id === choisi.id);
     if (exist) {
       exist.quantite += q;
+      if (per && (!exist.peremption || rangMMAA(per) < rangMMAA(exist.peremption))) exist.peremption = per;
       toastr.info(`${choisi.libelle} : déjà sur la feuille, quantité portée à ${exist.quantite}.`);
     } else {
-      feuille.unshift({ produit_id: choisi.id, nom: choisi.libelle, quantite: q });
+      feuille.unshift({ produit_id: choisi.id, nom: choisi.libelle, quantite: q, peremption: per });
     }
-    choisi = null; recherche.value = ""; quantite.value = 1; recherche.focus();
+    choisi = null; recherche.value = ""; quantite.value = 1;
+    peremption.value = ""; peremption.disabled = false; peremption.placeholder = "MM/AA";
+    recherche.focus();
     afficher(); sauverBrouillon();
   }
 
@@ -237,6 +267,7 @@
       tr.dataset.index = idx;
       tr.innerHTML = `<td class="text-center">${feuille.length - idx}</td><td>${echapper(l.nom)}</td>
         <td class="text-center"><input type="number" min="0" class="form-control form-control-sm text-center qteI" value="${l.quantite}"></td>
+        <td class="text-center">${echapper(l.peremption || "")}</td>
         <td class="text-center"><button type="button" class="btn btn-sm btn-danger btnSupprI"><i class="fas fa-trash"></i></button></td>`;
       corps.appendChild(tr);
     });
@@ -277,7 +308,7 @@
     file.push({
       id_local: (typeof _idLocalUnique === "function") ? _idLocalUnique() : Date.now() + "_" + Math.random().toString(36).slice(2),
       inventaire, date: dateEl.value,
-      lignes: feuille.map((l) => ({ produit_id: l.produit_id, quantite: l.quantite })),
+      lignes: feuille.map((l) => ({ produit_id: l.produit_id, quantite: l.quantite, peremption: l.peremption || "" })),
     });
     await localforage.setItem("inventaires", file);
     feuille = []; afficher(); await localforage.removeItem(CLE_BROUILLON);

@@ -177,6 +177,7 @@ urlpatterns=[
     path('commerce/inventaire/etat', views.pdf_inventaire,name="etatInventaire"),
     path('commerce/inventaires/', views_inventaire.inventaires_liste, name="inventairesListe"),
     path('commerce/inventaires/<int:pk>/rapport/', views_inventaire.inventaire_rapport, name="inventaireRapport"),
+    path('commerce/inventaires/<int:pk>/feuille/', views_inventaire.inventaire_feuille_pdf, name="inventaireFeuillePdf"),
     path('commerce/inventaires/<int:pk>/cloturer/', views_inventaire.inventaire_cloturer, name="inventaireCloturer"),
     path('commerce/inventaires/<int:pk>/supprimer/', views_inventaire.inventaire_supprimer, name="inventaireSupprimer"),
     path('commerce/inventaires/saisie/', views_inventaire.inventaire_saisie, name="inventaireSaisie"),

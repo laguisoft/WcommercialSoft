@@ -476,3 +476,5 @@ class InventaireLigne(TenantScopedModel):
     saisie = models.ForeignKey(InventaireSaisie, on_delete=models.CASCADE, related_name='lignes')
     produit = models.ForeignKey(Produit, on_delete=models.CASCADE)
     quantite = models.PositiveIntegerField()
+    # Facultative : saisie au format MM/AA, reportée sur le produit à la clôture
+    peremption = models.DateField(null=True, blank=True)
