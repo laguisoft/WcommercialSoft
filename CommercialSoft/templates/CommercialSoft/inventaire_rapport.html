@@ -44,6 +44,19 @@
       </div>
     </form>
 
+    <form method="get" action="{% url 'inventaireFeuillePdf' inventaire.pk %}" target="_blank" class="row g-2 align-items-end mb-3">
+      <div class="col-sm-4 col-md-3">
+        <label for="categoriePdf" class="form-label mb-0">Feuille de comptage à imprimer</label>
+        <select name="categorie" id="categoriePdf" class="form-control">
+          <option value="">Toutes les catégories</option>
+          {% for c in categories %}<option value="{{ c.pk }}">{{ c.nom }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-auto">
+        <button type="submit" class="btn btn-secondary"><i class="fas fa-print"></i> Imprimer (théorique + colonne réel vide)</button>
+      </div>
+    </form>
+
     <div class="row">
       <div class="col-md-4">
         <div class="small-box bg-info"><div class="inner">

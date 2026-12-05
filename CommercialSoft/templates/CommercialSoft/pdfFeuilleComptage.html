@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Feuille de comptage</title>
+    <style>
+        @page { size: A4 portrait; margin: 1.2cm 1cm; }
+        body { font-family: Helvetica, Arial, sans-serif; font-size: 10px; color: #222; }
+        h1 { text-align: center; font-size: 16px; margin: 4px 0; color: #2d3e50; }
+        .sous-titre { text-align: center; font-size: 11px; margin-bottom: 8px; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { border: 1px solid #444; padding: 4px 3px; }
+        th { background-color: #e9ecef; font-size: 10px; }
+        td.vide { background-color: #fff; }
+        td.non-perissable { color: #888; text-align: center; }
+        .signatures { margin-top: 18px; }
+        .signatures td { border: none; padding-top: 24px; }
+    </style>
+</head>
+<body>
+    {% include 'CommercialSoft/partials/pdf_entete.html' %}
+
+    <h1>Feuille de comptage — {{ inventaire.libelle }}</h1>
+    <div class="sous-titre">
+        Inventaire du {{ inventaire.date|date:"d/m/Y" }}{% if categorie %} — catégorie : {{ categorie.nom }}{% endif %}
+        — {{ nb }} produit(s). Quantité théorique = stock figé à la création de l'inventaire.
+    </div>
+
+    {% comment %} Un petit tableau par bloc : xhtml2pdf est très lent sur un seul tableau géant. {% endcomment %}
+    {% for bloc in blocs %}
+    <table repeat="1">
+        <thead>
+            <tr>
+                <th style="width: 6%;">N°</th>
+                <th style="width: 16%;">Catégorie</th>
+                <th style="width: 38%;">Produit</th>
+                <th style="width: 12%;">Qté théorique</th>
+                <th style="width: 14%;">Qté réelle</th>
+                <th style="width: 14%;">Péremption (MM/AA)</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for l in bloc %}
+            <tr>
+                <td style="text-align: center;">{{ l.numero }}</td>
+                <td>{{ l.categorie }}</td>
+                <td>{{ l.libelle }}</td>
+                <td style="text-align: center;">{{ l.theorique }}</td>
+                <td class="vide">&nbsp;</td>
+                {% if l.perissable %}<td class="vide">&nbsp;</td>{% else %}<td class="non-perissable">—</td>{% endif %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% empty %}
+    <p style="text-align: center;">Aucun produit.</p>
+    {% endfor %}
+
+    <table class="signatures">
+        <tr>
+            <td>Compté par : ................................................</td>
+            <td>Date : ........ / ........ / ............</td>
+            <td>Signature : ..................................</td>
+        </tr>
+    </table>
+</body>
+</html>

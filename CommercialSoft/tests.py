@@ -2459,3 +2459,33 @@ class InventaireComptageTests(TestCase):
         self.assertNotEqual(self.client.post(reverse("inventaireCloturer", args=[inv.id])).status_code, 200)
         self.riz.refresh_from_db()
         self.assertEqual(self.riz.quantite, 10)
+
+    def test_peremption_facultative_reportee_a_la_cloture(self):
+        import datetime
+        inv = self._creer()
+        self.huile.perissable = False
+        self.huile.save()
+        r = self.client.post(reverse("api_sync_inventaire"), content_type="application/json", data=json.dumps({
+            "id_local": "per-1", "inventaire": inv.id, "lignes": [
+                {"produit_id": self.riz.id, "quantite": 4, "peremption": "09/28"},
+                {"produit_id": self.riz.id, "quantite": 2, "peremption": "03/27"},   # la plus proche est gardée
+                {"produit_id": self.sucre.id, "quantite": 4},                        # pas de date : inchangée
+                {"produit_id": self.huile.id, "quantite": 5, "peremption": "01/30"},  # ne périme pas : ignorée
+            ]}))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.sucre.refresh_from_db()
+        self.huile.refresh_from_db()
+        avant_sucre, avant_huile = self.sucre.datePeremption, self.huile.datePeremption
+        self.client.post(reverse("inventaireCloturer", args=[inv.id]))
+        for p in (self.riz, self.sucre, self.huile):
+            p.refresh_from_db()
+        self.assertEqual(self.riz.quantite, 6)
+        self.assertEqual(self.riz.datePeremption, datetime.date(2027, 3, 1))
+        self.assertEqual(self.sucre.datePeremption, avant_sucre)
+        self.assertEqual(self.huile.datePeremption, avant_huile)
+
+    def test_impression_feuille_de_comptage(self):
+        inv = self._creer()
+        r = self.client.get(reverse("inventaireFeuillePdf", args=[inv.id]))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r["Content-Type"], "application/pdf")

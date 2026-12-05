@@ -17,15 +17,15 @@ from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.db import transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Min, Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_GET, require_POST
 
-from .models import Inventaire, InventaireLigne, InventaireSaisie, InventaireStock, Produit
-from .views import est_admin_ou_gestionnaire
+from .models import Categorie, Inventaire, InventaireLigne, InventaireSaisie, InventaireStock, Produit
+from .views import LIGNES_PAR_BLOC_PDF, _mm_aa_to_date, est_admin_ou_gestionnaire, generate_pdf_response_vrais
 
 GROUPES_SAISIE = ['Administrateur', 'Gestionnaire', 'Comptable', 'Utilisateur']
 
@@ -141,6 +141,11 @@ def inventaire_cloturer(request, pk):
             messages.warning(request, "Cet inventaire est déjà clôturé.")
             return redirect('inventaireRapport', pk=pk)
         comptes = quantites_comptees(inventaire)
+        # Date de péremption saisie (facultative) : la plus proche si plusieurs postes en ont donné une
+        peremptions = dict(
+            InventaireLigne.objects.filter(saisie__inventaire=inventaire, peremption__isnull=False)
+            .values('produit').annotate(d=Min('peremption')).values_list('produit', 'd')
+        )
         stocks = list(InventaireStock.objects.filter(inventaire=inventaire))
         produits = Produit.objects.select_for_update().in_bulk([s.produit_id for s in stocks])
         modifies = []
@@ -149,9 +154,16 @@ def inventaire_cloturer(request, pk):
             produit = produits.get(s.produit_id)
             if produit is not None:
                 produit.quantite = s.quantite_reelle
+                per = peremptions.get(s.produit_id)
+                # Même règle que la réception : le jour exact est gardé si le mois/année n'a pas changé
+                if per and produit.perissable and (
+                    produit.datePeremption is None
+                    or (produit.datePeremption.year, produit.datePeremption.month) != (per.year, per.month)
+                ):
+                    produit.datePeremption = per
                 modifies.append(produit)
         InventaireStock.objects.bulk_update(stocks, ['quantite_reelle'], batch_size=500)
-        Produit.objects.bulk_update(modifies, ['quantite'], batch_size=500)
+        Produit.objects.bulk_update(modifies, ['quantite', 'datePeremption'], batch_size=500)
         inventaire.statut = Inventaire.CLOTURE
         inventaire.cloture_par = request.user
         inventaire.date_cloture = timezone.now()
@@ -181,7 +193,7 @@ def inventaire_rapport(request, pk):
     return render(request, 'CommercialSoft/inventaire_rapport.html', {
         'inventaire': inventaire, 'lignes': lignes, 'totaux': totaux, 'saisies': saisies,
         'prix': prix, 'prix_choix': [(k, v[1]) for k, v in PRIX.items()], 'libelle_prix': PRIX[prix][1],
-        'filtre': filtre,
+        'filtre': filtre, 'categories': Categorie.objects.order_by('nom'),
     })
 
 
@@ -233,7 +245,7 @@ def inventaire_saisie(request):
 @user_passes_test(peut_saisir_inventaire)
 @require_GET
 def api_inventaire(request):
-    produits = list(Produit.objects.order_by('libelle').values('id', 'libelle', 'codebare'))
+    produits = list(Produit.objects.order_by('libelle').values('id', 'libelle', 'codebare', 'perissable'))
     inventaires = [
         {'id': i.id, 'libelle': i.libelle, 'date': i.date.isoformat()}
         for i in Inventaire.objects.filter(statut=Inventaire.OUVERT)
@@ -262,6 +274,7 @@ def api_sync_inventaire(request):
         return JsonResponse({'success': True, 'message': 'Feuille déjà synchronisée'})
 
     quantites = defaultdict(int)
+    peremptions = {}
     for li in lignes:
         try:
             pid, qte = int(li.get('produit_id')), int(li.get('quantite'))
@@ -269,6 +282,9 @@ def api_sync_inventaire(request):
             continue
         if qte >= 0:
             quantites[pid] += qte
+            per = _mm_aa_to_date((li.get('peremption') or '').strip())
+            if per and (pid not in peremptions or per < peremptions[pid]):
+                peremptions[pid] = per
 
     with transaction.atomic():
         # Verrou : une feuille ne peut pas arriver pendant la clôture
@@ -292,8 +308,34 @@ def api_sync_inventaire(request):
                    .values_list('produit_id', flat=True))
         _figer_stock(inventaire, [p for pid, p in produits.items() if pid not in deja])
         InventaireLigne.objects.bulk_create([
-            InventaireLigne(entreprise_id=inventaire.entreprise_id, saisie=saisie, produit_id=pid, quantite=q)
+            InventaireLigne(entreprise_id=inventaire.entreprise_id, saisie=saisie, produit_id=pid, quantite=q,
+                            peremption=peremptions.get(pid) if produits[pid].perissable else None)
             for pid, q in quantites.items() if pid in produits
         ])
     ignores = len(quantites) - len(produits)
     return JsonResponse({'success': True, 'saisie_id': saisie.id, 'ignores': ignores})
+
+
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
+def inventaire_feuille_pdf(request, pk):
+    """Feuille de comptage à imprimer : stock théorique figé, colonnes vides
+    pour la quantité réelle et la péremption."""
+    inventaire = get_object_or_404(Inventaire, pk=pk)
+    stocks = InventaireStock.objects.filter(inventaire=inventaire).select_related('produit', 'produit__categorie')
+    categorie = None
+    if (request.GET.get('categorie') or '').isdigit():
+        categorie = Categorie.objects.filter(pk=int(request.GET['categorie'])).first()
+        if categorie:
+            stocks = stocks.filter(produit__categorie=categorie)
+    lignes = [
+        {'libelle': s.produit.libelle, 'codebare': s.produit.codebare or '', 'theorique': s.quantite_theorique,
+         'categorie': s.produit.categorie.nom if s.produit.categorie else '', 'perissable': s.produit.perissable}
+        for s in stocks.order_by('produit__categorie__nom', 'produit__libelle')
+    ]
+    for i, l in enumerate(lignes, start=1):
+        l['numero'] = i
+    return generate_pdf_response_vrais('CommercialSoft/pdfFeuilleComptage.html', {
+        'inventaire': inventaire, 'categorie': categorie, 'boutique': request.entreprise, 'nb': len(lignes),
+        'blocs': [lignes[i:i + LIGNES_PAR_BLOC_PDF] for i in range(0, len(lignes), LIGNES_PAR_BLOC_PDF)],
+    })
