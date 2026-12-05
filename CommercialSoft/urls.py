@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.urls import path, include
 from . import views
+from . import views_inventaire
 
 
 urlpatterns=[
@@ -174,6 +175,16 @@ urlpatterns=[
     #-- inventaire
     path('commerce/inventaire', views.inventaire,name="inventaire"),
     path('commerce/inventaire/etat', views.pdf_inventaire,name="etatInventaire"),
+    path('commerce/inventaires/', views_inventaire.inventaires_liste, name="inventairesListe"),
+    path('commerce/inventaires/<int:pk>/rapport/', views_inventaire.inventaire_rapport, name="inventaireRapport"),
+    path('commerce/inventaires/<int:pk>/cloturer/', views_inventaire.inventaire_cloturer, name="inventaireCloturer"),
+    path('commerce/inventaires/<int:pk>/supprimer/', views_inventaire.inventaire_supprimer, name="inventaireSupprimer"),
+    path('commerce/inventaires/saisie/', views_inventaire.inventaire_saisie, name="inventaireSaisie"),
+    path('commerce/inventaires/saisie/<int:pk>/', views_inventaire.inventaire_saisie_detail, name="inventaireSaisieDetail"),
+    path('commerce/inventaires/saisie/<int:pk>/supprimer/', views_inventaire.inventaire_saisie_supprimer, name="inventaireSaisieSupprimer"),
+    path('commerce/inventaires/ligne/<int:pk>/supprimer/', views_inventaire.inventaire_ligne_supprimer, name="inventaireLigneSupprimer"),
+    path('api/inventaire/', views_inventaire.api_inventaire, name="api_inventaire"),
+    path('api/sync/inventaire/', views_inventaire.api_sync_inventaire, name="api_sync_inventaire"),
     path('valider-quantite/', views.valider_quantite, name='validerQuantite'),
     #-- Reception par produit
     path('commerce/reception/produit', views.reception_par_produit,name="receptionParProduit"),

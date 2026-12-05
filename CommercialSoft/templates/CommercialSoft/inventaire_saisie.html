@@ -1,0 +1,312 @@
+{% extends "CommercialSoft/starter-page.html" %}
+{% load static %}
+
+{% block css %}
+<link rel="stylesheet" href="{% static 'autre/plugins/fontawesome-free/css/all.min.css' %}">
+<link rel="stylesheet" href="{% static 'autre/plugins/sweetalert2-theme-bootstrap-4/bootstrap-4.min.css' %}">
+<link rel="stylesheet" href="{% static 'autre/dist/css/adminlte.min.css' %}">
+<link rel="stylesheet" href="{% static 'autre/plugins/toastr/toastr.min.css' %}">
+<style>
+  .suggestions{
+    border:1px solid #ccc;max-height:240px;overflow-y:auto;margin:0;padding:0;list-style:none;
+    position:absolute;background:#fff;width:100%;z-index:1000
+  }
+  .suggestions:empty{display:none}
+  .suggestions li{padding:6px 8px;cursor:pointer}
+  .suggestions li:hover,.suggestions li.active-suggestion{background:#007bff;color:#fff}
+</style>
+{% endblock %}
+
+{% block corp %}
+<section class="content pt-0">
+  <div class="container-fluid">
+
+    <div class="row">
+      <div class="col-12 d-flex justify-content-end py-2">
+        <a href="#" id="etatSynchroInventaire" class="text-muted" title="Cliquer pour relancer la synchronisation"
+           onclick="if (window.offlineSync) window.offlineSync.syncInventairesOffline(); return false;">synchronisation</a>
+      </div>
+    </div>
+
+    <div id="feuillesRejetees" class="alert alert-danger d-none"></div>
+
+    <div class="card card-primary">
+      <div class="card-header"><h3 class="card-title mb-0">Saisie d'inventaire</h3></div>
+      <div class="card-body">
+        <div class="row align-items-end">
+          <div class="col-md-5">
+            <div class="form-group position-relative">
+              <label for="produitSearchI">Produit (nom ou code-barres)</label>
+              <input type="text" class="form-control" id="produitSearchI" placeholder="Rechercher un produit..." autocomplete="off">
+              <ul id="suggestionsI" class="suggestions"></ul>
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="form-group">
+              <label for="quantiteI">Quantité comptée</label>
+              <input type="number" class="form-control" id="quantiteI" value="1" min="0">
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="form-group">
+              <button class="btn btn-primary w-100" id="btnAjouterI" type="button">Ajouter</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="col-md-5">
+            <div class="form-group">
+              <label for="inventaireI">Inventaire</label>
+              <div class="input-group">
+                <select id="inventaireI" class="form-control"><option value="">---------</option></select>
+                <button class="btn btn-secondary" type="button" id="actualiserI" title="Actualiser la liste"><i class="fas fa-sync-alt"></i></button>
+              </div>
+              <small class="text-muted">Les inventaires sont créés à l'avance par l'administrateur ou le gestionnaire.</small>
+            </div>
+          </div>
+          <div class="col-md-3">
+            <div class="form-group">
+              <label for="dateI">Date</label>
+              <input type="date" id="dateI" class="form-control" value="{{ aujourdhui|date:'Y-m-d' }}">
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="form-group">
+              <label>Total articles</label>
+              <input type="text" id="totalArticlesI" class="form-control" value="0" disabled>
+            </div>
+          </div>
+        </div>
+
+        <div class="text-center">
+          <button type="button" class="btn btn-success" id="btnValiderI">Valider la feuille</button>
+          <button type="button" class="btn btn-outline-danger" id="btnViderI">Vider</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card card-primary">
+      <div class="card-header"><h3 class="card-title">Produits comptés</h3></div>
+      <div class="card-body p-0">
+        <table class="table table-bordered table-hover table-striped table-sm mb-0">
+          <thead>
+            <tr>
+              <th class="text-center" style="width:10px">#</th>
+              <th>Produit</th>
+              <th class="text-center" style="width:160px">Quantité comptée</th>
+              <th class="text-center" style="width:40px">#</th>
+            </tr>
+          </thead>
+          <tbody id="lignesInventaire"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block js %}
+<script src="{% static 'autre/plugins/jquery/jquery.min.js' %}"></script>
+<script src="{% static 'autre/plugins/sweetalert2/sweetalert2.min.js' %}"></script>
+<script src="{% static 'autre/plugins/toastr/toastr.min.js' %}"></script>
+<script src="{% static 'js/localforage.min.js' %}?v=5"></script>
+<script src="{% static 'js/offline-core.js' %}?v=6"></script>
+<script>
+(function () {
+  // La feuille en cours est gardée sur le poste (brouillon) : un rechargement
+  // ou une coupure ne fait pas perdre le comptage.
+  const CLE_BROUILLON = "inventaire_brouillon";
+  let produits = [], inventaires = [], feuille = [], choisi = null, focus = -1;
+
+  const recherche = document.getElementById("produitSearchI");
+  const sugg = document.getElementById("suggestionsI");
+  const quantite = document.getElementById("quantiteI");
+  const selectInv = document.getElementById("inventaireI");
+  const dateEl = document.getElementById("dateI");
+  const corps = document.getElementById("lignesInventaire");
+  const echapper = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  async function charger() {
+    produits = (await localforage.getItem("produits_inventaire")) || [];
+    inventaires = (await localforage.getItem("inventaires_ouverts")) || [];
+    try {
+      const r = await fetch("{% url 'api_inventaire' %}", { credentials: "same-origin" });
+      if (!r.ok) throw new Error(r.status);
+      const data = await r.json();
+      produits = data.produits || [];
+      inventaires = data.inventaires || [];
+      await localforage.setItem("produits_inventaire", produits);
+      await localforage.setItem("inventaires_ouverts", inventaires);
+    } catch (e) {
+      console.warn("Inventaire hors ligne : liste en cache", e);
+    }
+    remplirInventaires();
+  }
+
+  function remplirInventaires() {
+    const actuel = selectInv.value;
+    selectInv.innerHTML = '<option value="">---------</option>';
+    inventaires.forEach((i) => {
+      const o = document.createElement("option");
+      o.value = i.id; o.textContent = i.libelle;
+      selectInv.appendChild(o);
+    });
+    if (actuel && inventaires.some((i) => String(i.id) === actuel)) selectInv.value = actuel;
+    else if (inventaires.length === 1) selectInv.value = inventaires[0].id;
+  }
+
+  async function sauverBrouillon() {
+    await localforage.setItem(CLE_BROUILLON, { inventaire: selectInv.value, date: dateEl.value, lignes: feuille });
+  }
+
+  async function restaurerBrouillon() {
+    const b = await localforage.getItem(CLE_BROUILLON);
+    if (!b) return;
+    feuille = b.lignes || [];
+    if (b.date) dateEl.value = b.date;
+    if (b.inventaire && inventaires.some((i) => String(i.id) === String(b.inventaire))) selectInv.value = b.inventaire;
+    afficher();
+  }
+
+  /* ----- Recherche produit ----- */
+  function choisir(p) {
+    choisi = p; recherche.value = p.libelle; sugg.innerHTML = ""; focus = -1;
+    quantite.focus(); quantite.select();
+  }
+
+  recherche.addEventListener("input", function () {
+    const q = this.value.toLowerCase().trim();
+    sugg.innerHTML = ""; focus = -1; choisi = null;
+    if (!q) return;
+    produits.filter((p) => p.libelle.toLowerCase().includes(q) || (p.codebare && p.codebare.toLowerCase() === q))
+      .slice(0, 100).forEach((p) => {
+        const li = document.createElement("li");
+        li.textContent = p.libelle;
+        li.addEventListener("click", () => choisir(p));
+        sugg.appendChild(li);
+      });
+  });
+
+  recherche.addEventListener("keydown", function (e) {
+    const items = sugg.getElementsByTagName("li");
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!items.length) return;
+      e.preventDefault();
+      focus = (focus + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      Array.from(items).forEach((li, i) => li.classList.toggle("active-suggestion", i === focus));
+      items[focus].scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Escape") {
+      sugg.innerHTML = ""; focus = -1;
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (focus > -1 && items[focus]) { items[focus].click(); return; }
+      const v = this.value.trim().toLowerCase();
+      // Lecteur de code-barres ou nom exact
+      const p = produits.find((x) => x.codebare && x.codebare.toLowerCase() === v)
+             || produits.find((x) => x.libelle.toLowerCase() === v);
+      if (p) choisir(p);
+      else if (items.length === 1) items[0].click();
+    }
+  });
+
+  quantite.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); ajouter(); }
+  });
+  document.getElementById("btnAjouterI").addEventListener("click", ajouter);
+
+  function ajouter() {
+    if (!choisi) { toastr.error("Sélectionnez un produit !"); recherche.focus(); return; }
+    const q = parseInt(quantite.value, 10);
+    if (isNaN(q) || q < 0) { toastr.warning("La quantité doit être 0 ou plus."); return; }
+    const exist = feuille.find((l) => l.produit_id === choisi.id);
+    if (exist) {
+      exist.quantite += q;
+      toastr.info(`${choisi.libelle} : déjà sur la feuille, quantité portée à ${exist.quantite}.`);
+    } else {
+      feuille.unshift({ produit_id: choisi.id, nom: choisi.libelle, quantite: q });
+    }
+    choisi = null; recherche.value = ""; quantite.value = 1; recherche.focus();
+    afficher(); sauverBrouillon();
+  }
+
+  function afficher() {
+    corps.innerHTML = "";
+    feuille.forEach((l, idx) => {
+      const tr = document.createElement("tr");
+      tr.dataset.index = idx;
+      tr.innerHTML = `<td class="text-center">${feuille.length - idx}</td><td>${echapper(l.nom)}</td>
+        <td class="text-center"><input type="number" min="0" class="form-control form-control-sm text-center qteI" value="${l.quantite}"></td>
+        <td class="text-center"><button type="button" class="btn btn-sm btn-danger btnSupprI"><i class="fas fa-trash"></i></button></td>`;
+      corps.appendChild(tr);
+    });
+    document.getElementById("totalArticlesI").value = feuille.reduce((t, l) => t + (l.quantite || 0), 0).toLocaleString("fr-FR");
+  }
+
+  corps.addEventListener("input", function (e) {
+    if (!e.target.classList.contains("qteI")) return;
+    const idx = parseInt(e.target.closest("tr").dataset.index, 10);
+    let q = parseInt(e.target.value, 10);
+    if (isNaN(q) || q < 0) q = 0;
+    feuille[idx].quantite = q;
+    document.getElementById("totalArticlesI").value = feuille.reduce((t, l) => t + (l.quantite || 0), 0).toLocaleString("fr-FR");
+    sauverBrouillon();
+  });
+  corps.addEventListener("click", function (e) {
+    if (!e.target.closest(".btnSupprI")) return;
+    feuille.splice(parseInt(e.target.closest("tr").dataset.index, 10), 1);
+    afficher(); sauverBrouillon();
+  });
+  selectInv.addEventListener("change", sauverBrouillon);
+  dateEl.addEventListener("change", sauverBrouillon);
+  document.getElementById("actualiserI").addEventListener("click", charger);
+
+  document.getElementById("btnViderI").addEventListener("click", async function () {
+    if (!feuille.length) return;
+    const r = await Swal.fire({ title: "Vider la feuille ?", text: "Les produits saisis (non validés) seront effacés.",
+                                icon: "warning", showCancelButton: true, confirmButtonText: "Vider", cancelButtonText: "Annuler" });
+    if (!(r.value || r.isConfirmed)) return;
+    feuille = []; afficher(); sauverBrouillon();
+  });
+
+  document.getElementById("btnValiderI").addEventListener("click", async function () {
+    if (!feuille.length) { Swal.fire({ icon: "warning", title: "Feuille vide !" }); return; }
+    const inventaire = parseInt(selectInv.value || "0", 10);
+    if (!inventaire) { toastr.error("Veuillez choisir l'inventaire."); return; }
+    const file = (await localforage.getItem("inventaires")) || [];
+    file.push({
+      id_local: (typeof _idLocalUnique === "function") ? _idLocalUnique() : Date.now() + "_" + Math.random().toString(36).slice(2),
+      inventaire, date: dateEl.value,
+      lignes: feuille.map((l) => ({ produit_id: l.produit_id, quantite: l.quantite })),
+    });
+    await localforage.setItem("inventaires", file);
+    feuille = []; afficher(); await localforage.removeItem(CLE_BROUILLON);
+    toastr.success("✅ Feuille enregistrée sur ce poste, envoi en cours…");
+    if (window.offlineSync) window.offlineSync.syncInventairesOffline();
+    recherche.focus();
+  });
+
+  /* ----- Feuilles refusées (inventaire clôturé ou supprimé) ----- */
+  async function afficherRejetees() {
+    const rejetees = (await localforage.getItem("inventaires_rejetes")) || [];
+    const zone = document.getElementById("feuillesRejetees");
+    if (!rejetees.length) { zone.classList.add("d-none"); return; }
+    zone.classList.remove("d-none");
+    zone.innerHTML = `<strong>${rejetees.length} feuille(s) refusée(s) par le serveur :</strong><ul class="mb-2">` +
+      rejetees.map((r) => `<li>${echapper(r.raison)} (${(r.feuille.lignes || []).length} produit(s))</li>`).join("") +
+      `</ul><button type="button" class="btn btn-sm btn-light" id="effacerRejetees">J'ai compris, effacer ce message</button>`;
+    document.getElementById("effacerRejetees").addEventListener("click", async function () {
+      await localforage.removeItem("inventaires_rejetes"); afficherRejetees();
+    });
+  }
+  document.addEventListener("inventaire-feuille-rejetee", afficherRejetees);
+
+  window.addEventListener("load", async function () {
+    await charger();
+    await restaurerBrouillon();
+    afficherRejetees();
+    recherche.focus();
+  });
+})();
+</script>
+{% endblock %}
