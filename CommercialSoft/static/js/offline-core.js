@@ -309,62 +309,12 @@ async function syncLivraisonsOffline() {
   }
 }
 
-let _syncInventairesEnCours = false;
-
-// Feuilles de comptage d'inventaire (clé "inventaires"), même principe que
-// les réceptions. Une feuille refusée définitivement (inventaire clôturé ou
-// supprimé) est retirée de la file et gardée dans "inventaires_rejetes".
-async function syncInventairesOffline() {
-  if (typeof localforage === "undefined" || _syncInventairesEnCours) return;
-  _syncInventairesEnCours = true;
-  const etat = document.getElementById("etatSynchroInventaire");
-  const afficher = (texte, couleur) => { if (etat) { etat.textContent = texte; etat.style.color = couleur; } };
-  try {
-    const feuilles = (await localforage.getItem("inventaires")) || [];
-    for (const feuille of feuilles) {
-      let resp, out;
-      try {
-        resp = await _fetchAvecTimeout("/commerce/api/sync/inventaire/", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-CSRFToken": _csrfToken() },
-          credentials: "same-origin",
-          body: JSON.stringify(feuille),
-        });
-        out = await resp.json();
-      } catch (err) {
-        const restantes = (await localforage.getItem("inventaires")) || [];
-        afficher(`❌ Synchronisation interrompue (connexion ou session à reconnecter). Reste ${restantes.length} feuille(s).`, "red");
-        return;
-      }
-      if (out.success || out.definitif) {
-        await localforage.setItem("inventaires", _retirerDeFile((await localforage.getItem("inventaires")) || [], feuille));
-        if (!out.success) {
-          const rejetees = (await localforage.getItem("inventaires_rejetes")) || [];
-          rejetees.push({ feuille, raison: out.error || "refusée" });
-          await localforage.setItem("inventaires_rejetes", rejetees);
-          document.dispatchEvent(new CustomEvent("inventaire-feuille-rejetee", { detail: { raison: out.error } }));
-        }
-      } else {
-        afficher(`⚠️ Feuille non synchronisée : ${out.error || "erreur inconnue"}`, "red");
-        return;
-      }
-      await new Promise((r) => setTimeout(r, 300));
-    }
-    const restantes = (await localforage.getItem("inventaires")) || [];
-    if (restantes.length) afficher(`Reste ${restantes.length} feuille(s) à synchroniser...`, "orange");
-    else afficher("✅ Toutes les feuilles sont synchronisées !", "green");
-  } finally {
-    _syncInventairesEnCours = false;
-  }
-}
-
 // Ne lance que la synchro utile à la page actuellement ouverte : #etatSynchro
 // n'existe que sur la page de vente, #etatSynchroReception que sur celle de
 // réception — c'est ce qui limite la synchro à la fenêtre concernée.
 function synchroniserToutHorsLigne() {
   if (document.getElementById("etatSynchro")) syncVentesOffline();
   if (document.getElementById("etatSynchroReception")) syncLivraisonsOffline();
-  if (document.getElementById("etatSynchroInventaire")) syncInventairesOffline();
 }
 
 // Synchro immédiate dès le chargement de la page de vente ou de réception.
@@ -382,4 +332,4 @@ navigator.serviceWorker?.addEventListener("message", (event) => {
 // hors-ligne entre deux tentatives).
 setInterval(synchroniserToutHorsLigne, 10000);
 
-window.offlineSync = { syncVentesOffline, syncLivraisonsOffline, syncInventairesOffline, voirVentesRejetees };
+window.offlineSync = { syncVentesOffline, syncLivraisonsOffline, voirVentesRejetees };

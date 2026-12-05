@@ -24,7 +24,7 @@
     <div class="row">
       <div class="col-12 d-flex justify-content-end py-2">
         <a href="#" id="etatSynchroInventaire" class="text-muted" title="Cliquer pour relancer la synchronisation"
-           onclick="if (window.offlineSync) window.offlineSync.syncInventairesOffline(); return false;">synchronisation</a>
+           onclick="if (window.synchroInventaire) window.synchroInventaire(); return false;">synchronisation</a>
       </div>
     </div>
 
@@ -118,9 +118,87 @@
 <script src="{% static 'autre/plugins/sweetalert2/sweetalert2.min.js' %}"></script>
 <script src="{% static 'autre/plugins/toastr/toastr.min.js' %}"></script>
 <script src="{% static 'js/localforage.min.js' %}?v=5"></script>
-<script src="{% static 'js/offline-core.js' %}?v=6"></script>
+{% comment %}
+  La synchro des feuilles est dans cette page (et non dans offline-core.js) :
+  un fichier statique n'est en ligne qu'après collectstatic, la page elle
+  arrive avec git pull.
+{% endcomment %}
 <script>
 (function () {
+  const URL_SYNC = "{% url 'api_sync_inventaire' %}";
+  const JETON_CSRF = "{{ csrf_token }}";
+  const etatSync = document.getElementById("etatSynchroInventaire");
+  let syncEnCours = false;
+
+  function afficherEtat(texte, couleur) { etatSync.textContent = texte; etatSync.style.color = couleur; }
+
+  function idLocal() {
+    const o = new Uint8Array(12);
+    (window.crypto || window.msCrypto).getRandomValues(o);
+    return "inv_" + Date.now() + "_" + Array.from(o, (x) => x.toString(16).padStart(2, "0")).join("");
+  }
+
+  function retirer(file, feuille) {
+    return file.filter((f) => f.id_local !== feuille.id_local);
+  }
+
+  async function envoyer(feuille) {
+    const ctrl = window.AbortController ? new AbortController() : null;
+    const minuteur = ctrl ? setTimeout(() => ctrl.abort(), 30000) : null;
+    try {
+      const resp = await fetch(URL_SYNC, {
+        method: "POST", credentials: "same-origin", signal: ctrl ? ctrl.signal : undefined,
+        headers: { "Content-Type": "application/json", "X-CSRFToken": JETON_CSRF },
+        body: JSON.stringify(feuille),
+      });
+      let out = null;
+      try { out = await resp.json(); } catch (e) { /* page HTML : erreur serveur, session expirée… */ }
+      if (!out) {
+        if (resp.redirected || resp.status === 401 || resp.status === 403) {
+          return { reseau: true, error: "session expirée ou accès refusé : reconnectez-vous" };
+        }
+        return { reseau: true, error: `erreur du serveur (HTTP ${resp.status})` };
+      }
+      return out;
+    } catch (e) {
+      return { reseau: true, error: "pas de connexion au serveur" };
+    } finally {
+      if (minuteur) clearTimeout(minuteur);
+    }
+  }
+
+  async function synchroInventaire() {
+    if (syncEnCours) return;
+    syncEnCours = true;
+    try {
+      const feuilles = (await localforage.getItem("inventaires")) || [];
+      for (const feuille of feuilles) {
+        const out = await envoyer(feuille);
+        if (out.success || out.definitif) {
+          await localforage.setItem("inventaires", retirer((await localforage.getItem("inventaires")) || [], feuille));
+          if (!out.success) {
+            const rejetees = (await localforage.getItem("inventaires_rejetes")) || [];
+            rejetees.push({ feuille, raison: out.error || "refusée" });
+            await localforage.setItem("inventaires_rejetes", rejetees);
+            document.dispatchEvent(new CustomEvent("inventaire-feuille-rejetee"));
+          }
+        } else {
+          const reste = ((await localforage.getItem("inventaires")) || []).length;
+          afficherEtat(`❌ Feuille non envoyée (${out.error || "erreur inconnue"}). Reste ${reste} feuille(s) sur ce poste.`, "red");
+          return;
+        }
+      }
+      const reste = ((await localforage.getItem("inventaires")) || []).length;
+      if (reste) afficherEtat(`Reste ${reste} feuille(s) à synchroniser...`, "orange");
+      else afficherEtat("✅ Toutes les feuilles sont synchronisées !", "green");
+    } finally {
+      syncEnCours = false;
+    }
+  }
+  window.synchroInventaire = synchroInventaire;
+  window.addEventListener("online", synchroInventaire);
+  setInterval(synchroInventaire, 15000);
+
   // La feuille en cours est gardée sur le poste (brouillon) : un rechargement
   // ou une coupure ne fait pas perdre le comptage.
   const CLE_BROUILLON = "inventaire_brouillon";
@@ -306,14 +384,14 @@
     if (!inventaire) { toastr.error("Veuillez choisir l'inventaire."); return; }
     const file = (await localforage.getItem("inventaires")) || [];
     file.push({
-      id_local: (typeof _idLocalUnique === "function") ? _idLocalUnique() : Date.now() + "_" + Math.random().toString(36).slice(2),
+      id_local: idLocal(),
       inventaire, date: dateEl.value,
       lignes: feuille.map((l) => ({ produit_id: l.produit_id, quantite: l.quantite, peremption: l.peremption || "" })),
     });
     await localforage.setItem("inventaires", file);
     feuille = []; afficher(); await localforage.removeItem(CLE_BROUILLON);
     toastr.success("✅ Feuille enregistrée sur ce poste, envoi en cours…");
-    if (window.offlineSync) window.offlineSync.syncInventairesOffline();
+    synchroInventaire();
     recherche.focus();
   });
 
@@ -335,6 +413,7 @@
   window.addEventListener("load", async function () {
     await charger();
     await restaurerBrouillon();
+    synchroInventaire();
     afficherRejetees();
     recherche.focus();
   });
