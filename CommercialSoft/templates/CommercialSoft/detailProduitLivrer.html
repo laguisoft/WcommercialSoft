@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="{% static 'autre/plugins/sweetalert2-theme-bootstrap-4/bootstrap-4.min.css' %}">
     <link rel="stylesheet" href="{% static 'autre/dist/css/adminlte.min.css' %}">
     <link rel="stylesheet" href="{% static 'autre/plugins/toastr/toastr.min.css' %}">
+    <link rel="stylesheet" href="{% static 'autre/plugins/select2/css/select2.min.css' %}">
+    <link rel="stylesheet" href="{% static 'autre/plugins/select2-bootstrap4-theme/select2-bootstrap4.min.css' %}">
     <!-- Google Font: Source Sans Pro -->
     <link href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:300,400,400i,700" rel="stylesheet">
 {% endblock %}
@@ -230,6 +232,18 @@
     <script src="{% static 'autre/dist/js/adminlte.min.js' %}"></script>
     <!-- AdminLTE for demo purposes -->
     <script src="{% static 'autre/plugins/toastr/toastr.min.js' %}"></script>
+    <script src="{% static 'autre/plugins/select2/js/select2.full.min.js' %}"></script>
+    <script src="{% static 'autre/plugins/select2/js/i18n/fr.js' %}"></script>
+    <script>
+      // Produit : liste avec recherche (le choix déclenche le même « change »
+      // jQuery que la liste simple, utilisé pour remplir les prix)
+      $(function () {
+        // dropdownParent : sans lui, le champ de recherche ne reçoit pas le
+        // clavier dans la fenêtre modale « Ajouter des produits »
+        $('#idProduit').select2({ theme: 'bootstrap4', width: '100%', language: 'fr', placeholder: 'Rechercher un produit…',
+                                  dropdownParent: $('#modalAjouter') });
+      });
+    </script>
     <script src="{% static 'autre/dist/js/demo.js' %}"></script>
     <script type="text/javascript">
     $(document).ready(function () {

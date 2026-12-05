@@ -233,6 +233,8 @@
 <script src="{% static 'autre/plugins/bootstrap/js/bootstrap.bundle.min.js' %}"></script>
 <script src="{% static 'autre/plugins/sweetalert2/sweetalert2.min.js' %}"></script>
 <script src="{% static 'autre/plugins/toastr/toastr.min.js' %}"></script>
+<script src="{% static 'autre/plugins/select2/js/select2.full.min.js' %}"></script>
+<script src="{% static 'autre/plugins/select2/js/i18n/fr.js' %}"></script>
 <!-- Auto-hébergé (pas de CDN) pour rester disponible hors-ligne. Chargés ici
      (pas dans starter-page.html) pour que la synchro des réceptions ne
      tourne que sur cette page, pas sur tout l'app. -->
@@ -315,7 +317,16 @@ function remplirSelectFournisseurSiVide() {
       opt.value = f.id; opt.textContent = f.nom;
       fournisseurEl.appendChild(opt);
     });
+    if (window.jQuery && jQuery.fn.select2) jQuery(fournisseurEl).trigger("change.select2");
   }
+}
+
+/* ---------- Fournisseur : liste avec recherche ---------- */
+if (fournisseurEl && window.jQuery && jQuery.fn.select2) {
+  jQuery(fournisseurEl).select2({
+    theme: "bootstrap4", width: "100%", language: "fr",
+    placeholder: "Rechercher un fournisseur…", allowClear: true,
+  });
 }
 
 /* ---------- Autocomplétion (comme la vente) ---------- */
