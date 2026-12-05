@@ -4342,6 +4342,11 @@ def pdf_Produit_disponible(request):
 
 
 
+# Lignes par tableau dans les PDF longs : xhtml2pdf est très lent sur un seul
+# tableau de milliers de lignes, rapide sur une suite de petits tableaux.
+LIGNES_PAR_BLOC_PDF = 50
+
+
 # -------------------------- Vue PDF des produits disponibles -----------------------
 @login_required
 @permission_required('CommercialSoft.view_produit')
@@ -4367,19 +4372,14 @@ def pdf_inventaire(request):
                 return JsonResponse({"error": "Produit invalide ou introuvable"}, status=400)
 
         # Construire les données
-        produits_data = [
-            {
-                "id": produit.id,
-                "code": produit.codebare,
-                "libelle": produit.libelle,
-                "quantite": produit.quantite,
-            }
-            for produit in produits
-        ]
+        produits_data = list(produits.order_by('libelle').values('id', 'codebare', 'libelle', 'quantite'))
 
-        
         infoBoutique=request.entreprise
-        context = {'listes': produits_data,'boutique':infoBoutique}
+        context = {
+            'listes': produits_data,
+            'blocs': [produits_data[i:i + LIGNES_PAR_BLOC_PDF] for i in range(0, len(produits_data), LIGNES_PAR_BLOC_PDF)],
+            'boutique': infoBoutique,
+        }
         return generate_pdf_response_vrais("CommercialSoft/pdfInventaire.html", context)
 
     return HttpResponse("Méthode non autorisée", status=405)
