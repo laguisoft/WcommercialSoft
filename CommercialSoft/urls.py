@@ -194,6 +194,7 @@ urlpatterns=[
     path('charge/donnee', views.import_excel_view,name="chargeDonnee"),
     path('importer/entreprise', views.import_entreprise_view, name="importEntreprise"),
     path('importer/ancienne-application', views.import_ancienne_application_view, name="importAncienneApplication"),
+    path('parametre/table', views.export_import_table_view, name="exportImportTable"),
     path('parametre/sauvegarde', views.sauvegarde_view, name="sauvegarde"),
     path('parametre/sauvegarde/exporter', views.sauvegarde_exporter, name="sauvegardeExporter"),
     path('parametre/sauvegarde/importer', views.sauvegarde_importer, name="sauvegardeImporter"),

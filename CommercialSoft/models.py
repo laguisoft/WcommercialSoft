@@ -394,3 +394,20 @@ class ImportJournal(TenantScopedModel):
 
     def __str__(self):
         return f"Import {self.empreinte_sha256[:8]} vers {self.entreprise} le {self.date_import:%d/%m/%Y}"
+
+
+
+class CorrespondanceImportTable(TenantScopedModel):
+    """Export/import par table entre entreprises : n° d'une ligne dans
+    l'entreprise source -> n° de la ligne copiée dans l'entreprise cible.
+    Permet de rattacher les tables liées (ex. lignes de vente -> ventes) et
+    de mettre à jour au lieu de dupliquer lors d'un nouvel import."""
+    source = models.CharField(max_length=120)
+    modele = models.CharField(max_length=60)
+    id_source = models.BigIntegerField()
+    id_cible = models.BigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['entreprise', 'source', 'modele', 'id_source'], name='correspondance_import_table_unique'),
+        ]

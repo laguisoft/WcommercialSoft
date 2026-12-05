@@ -2010,3 +2010,135 @@ class ImportAncienneApplicationPageTests(TestCase):
         essai = self._essai()
         self.assertContains(essai, "a déjà des ventes")
         self.assertNotContains(essai, "Lancer l'import réel")
+
+
+class ExportImportTableTests(TestCase):
+    """Paramétrage > Exporter / importer une table : copie d'une table d'une
+    entreprise vers une autre (super-administrateur)."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from django.test import override_settings
+        from django.utils import timezone as tz
+        from .models import Commande
+        dossier = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, dossier, ignore_errors=True)
+        reglage = override_settings(IMPORT_TEMP_DIR=dossier)
+        reglage.enable()
+        self.addCleanup(reglage.disable)
+        User = get_user_model()
+        self.source = Entreprise.objects.create(nom="Source Table", ville="Conakry")
+        self.cible = Entreprise.objects.create(nom="Cible Table", ville="Kindia")
+        self.root = User.objects.create_superuser(username="root_table", password="secret123")
+        self.vendeur_source = User.objects.create_user(username="vendeur_source", password="x", entreprise=self.source)
+        self.vendeur_cible = User.objects.create_user(username="vendeur_cible", password="x", entreprise=self.cible)
+        s = self.source
+        cat = Categorie.objects.create(entreprise=s, nom="Antibiotiques")
+        self.produit = Produit.objects.create(entreprise=s, libelle="Amoxicilline", categorie=cat, quantite=12, prixAchat=1500, prixEnGros=1800, prixDetail=2000)
+        client = Client.objects.create(entreprise=s, nom="Clinique Kaloum", pourcentage=0, detteMaximale=0)
+        self.vente = Commande.objects.create(entreprise=s, user=self.vendeur_source, client=client, montant=4000, montantAchat=3000,
+                                             date=tz.make_aware(tz.datetime(2026, 12, 1, 9, 30)))
+        CommandeProduit.objects.create(entreprise=s, commande=self.vente, produit=self.produit, quantite=2, prix=2000)
+        self.client.login(username="root_table", password="secret123")
+        self.url = reverse('exportImportTable')
+
+    def _choisir(self, entreprise):
+        self.client.post(reverse('choisir_entreprise'), data={'entreprise_id': entreprise.id})
+
+    def _exporter(self, table):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        response = self.client.post(self.url, {'action': 'exporter', 'table': table})
+        self.assertEqual(response.status_code, 200)
+        return SimpleUploadedFile(f"{table}.xlsx", response.content)
+
+    def _importer(self, fichier, remplacement=None):
+        essai = self.client.post(self.url, {'action': 'essai', 'fichier': fichier, 'utilisateur_remplacement': remplacement or ''})
+        self.assertEqual(essai.status_code, 200)
+        rapport = essai.context['rapport']
+        if rapport['erreurs']:
+            return essai
+        return self.client.post(self.url, {'action': 'confirmer', 'token': essai.context['token'], 'utilisateur_remplacement': remplacement or ''})
+
+    def _copier(self, tables, remplacement=None):
+        """Exporte depuis la source puis importe dans la cible, table par table."""
+        resultats = {}
+        for table in tables:
+            self._choisir(self.source)
+            fichier = self._exporter(table)
+            self._choisir(self.cible)
+            resultats[table] = self._importer(fichier, remplacement)
+        return resultats
+
+    def test_reserve_au_super_administrateur(self):
+        self._choisir(self.source)
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        self.client.login(username="vendeur_source", password="x")
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_copie_complete_avec_liens(self):
+        from .models import Commande
+        resultats = self._copier(['categorie', 'produit', 'client', 'commande', 'commandeproduit'], remplacement=self.vendeur_cible.pk)
+        for table, response in resultats.items():
+            self.assertContains(response, "Import terminé", msg_prefix=table)
+        produit = Produit.all_objects.get(entreprise=self.cible, libelle="Amoxicilline")
+        self.assertEqual((produit.categorie.entreprise, produit.categorie.nom, produit.quantite), (self.cible, "Antibiotiques", 12))
+        vente = Commande.all_objects.get(entreprise=self.cible)
+        self.assertEqual((vente.montant, vente.client.nom, vente.client.entreprise), (4000, "Clinique Kaloum", self.cible))
+        self.assertEqual(vente.user, self.vendeur_cible)  # vendeur source sans accès -> remplaçant
+        self.assertEqual(vente.date, self.vente.date)
+        ligne = CommandeProduit.all_objects.get(entreprise=self.cible)
+        self.assertEqual((ligne.commande, ligne.produit, ligne.quantite), (vente, produit, 2))
+        self.assertContains(resultats['commande'], "vendeur_source")
+
+    def test_nouvel_import_met_a_jour_sans_dupliquer(self):
+        from .models import Commande
+        self._copier(['categorie', 'produit', 'client', 'commande'], remplacement=self.vendeur_cible.pk)
+        Commande.all_objects.filter(pk=self.vente.pk).update(montant=9999)
+        Produit.all_objects.filter(pk=self.produit.pk).update(prixDetail=2500)
+        resultats = self._copier(['produit', 'commande'], remplacement=self.vendeur_cible.pk)
+        self.assertEqual(resultats['commande'].context['rapport']['mis_a_jour'], 1)
+        self.assertEqual(Commande.all_objects.filter(entreprise=self.cible).count(), 1)
+        self.assertEqual(Commande.all_objects.get(entreprise=self.cible).montant, 9999)
+        self.assertEqual(Produit.all_objects.get(entreprise=self.cible).prixDetail, 2500)
+
+    def test_table_liee_manquante_bloque_tout(self):
+        resultats = self._copier(['produit'])  # catégorie pas encore importée
+        reponse = resultats['produit']
+        self.assertContains(reponse, "introuvable")
+        self.assertNotContains(reponse, "Lancer l'import réel")
+        self.assertFalse(Produit.all_objects.filter(entreprise=self.cible).exists())
+
+    def test_essai_a_blanc_necrit_rien(self):
+        self._choisir(self.source)
+        fichier = self._exporter('categorie')
+        self._choisir(self.cible)
+        essai = self.client.post(self.url, {'action': 'essai', 'fichier': fichier})
+        self.assertEqual(essai.context['rapport']['crees'], 1)
+        self.assertFalse(Categorie.all_objects.filter(entreprise=self.cible).exists())
+
+    def test_reimport_dans_la_meme_entreprise_met_a_jour(self):
+        self._choisir(self.source)
+        fichier = self._exporter('produit')
+        Produit.all_objects.filter(pk=self.produit.pk).update(prixDetail=1)
+        self._importer(fichier)
+        self.produit.refresh_from_db()
+        self.assertEqual(self.produit.prixDetail, 2000)
+        self.assertEqual(Produit.all_objects.filter(entreprise=self.source).count(), 1)
+
+    def test_fichier_invalide(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        self._choisir(self.cible)
+        response = self.client.post(self.url, {'action': 'essai', 'fichier': SimpleUploadedFile("x.xlsx", b"pas un excel")}, follow=True)
+        self.assertContains(response, "Fichier illisible")
+
+    def test_toutes_les_tables_sexportent_et_se_reimportent(self):
+        from .export_table import TABLES
+        self._choisir(self.source)
+        for cle, libelle, modele in TABLES:
+            with self.subTest(table=cle):
+                fichier = self._exporter(cle)
+                essai = self.client.post(self.url, {'action': 'essai', 'fichier': fichier,
+                                                    'utilisateur_remplacement': self.vendeur_source.pk})
+                self.assertEqual(essai.status_code, 200)
+                self.assertEqual(essai.context['rapport']['erreurs'], [])

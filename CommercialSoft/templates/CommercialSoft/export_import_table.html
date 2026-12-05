@@ -1,0 +1,143 @@
+{% extends "CommercialSoft/starter-page.html" %}
+
+{% load static %}
+
+{% block css %}
+    <link rel="stylesheet" href="{% static 'autre/plugins/fontawesome-free/css/all.min.css' %}">
+    <link rel="stylesheet" href="{% static 'autre/dist/css/adminlte.min.css' %}">
+{% endblock %}
+
+{% block corp %}
+<section class="content pt-0">
+  <div class="container-fluid">
+    <div class="row">
+      <div class="col-md-10 offset-md-1">
+        <h4 class="text-center text-info mb-3">Entreprise courante : {{ entreprise.nom }}</h4>
+        {% if messages %}
+          {% for message in messages %}
+            <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %}">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+
+        {% if rapport %}
+          <div class="card {% if rapport.erreurs %}card-danger{% elif termine %}card-success{% else %}card-info{% endif %}">
+            <div class="card-header">
+              <h3 class="card-title">
+                {% if termine %}Import terminé{% elif essai %}Essai à blanc{% else %}Import annulé{% endif %}
+                — {{ rapport.libelle }} (depuis « {{ rapport.source }} »)
+              </h3>
+            </div>
+            <div class="card-body">
+              <p class="mb-2">
+                {{ rapport.lignes }} ligne(s) dans le fichier :
+                <strong>{{ rapport.crees }}</strong> à ajouter{% if termine %} — ajoutées{% endif %},
+                <strong>{{ rapport.mis_a_jour }}</strong> à mettre à jour{% if termine %} — mises à jour{% endif %}.
+                {% if not termine %}Rien n'a encore été enregistré.{% endif %}
+              </p>
+              {% for avert in rapport.avertissements %}
+                <div class="alert alert-warning py-2 mb-2">{{ avert }}</div>
+              {% endfor %}
+              {% if rapport.erreurs %}
+                <div class="alert alert-danger">
+                  <strong>{{ rapport.erreurs|length }} erreur(s) : l'import ne peut pas être fait tant qu'elles existent.</strong>
+                  <ul class="mb-0">{% for e in rapport.erreurs %}<li>{{ e }}</li>{% endfor %}</ul>
+                </div>
+              {% endif %}
+
+              {% if not termine %}
+                <form method="post">
+                  {% csrf_token %}
+                  <input type="hidden" name="token" value="{{ token }}">
+                  <div class="form-group">
+                    <label for="utilisateur_remplacement">Utilisateur de remplacement</label>
+                    <select name="utilisateur_remplacement" id="utilisateur_remplacement" class="form-control">
+                      <option value="">--------</option>
+                      {% for u in utilisateurs %}
+                        <option value="{{ u.pk }}" {% if u.pk == remplacement_id %}selected{% endif %}>{{ u.username }} {{ u.first_name }} {{ u.last_name }}</option>
+                      {% endfor %}
+                    </select>
+                    <small class="form-text text-muted">Pour les lignes dont le vendeur/agent n'a pas accès à {{ entreprise.nom }}.</small>
+                  </div>
+                  <button type="submit" name="action" value="essai" class="btn btn-secondary"><i class="fas fa-redo"></i> Refaire l'essai</button>
+                  {% if not rapport.erreurs %}
+                    <button type="submit" name="action" value="confirmer" class="btn btn-danger"
+                            onclick="return confirm('Importer {{ rapport.libelle|escapejs }} dans {{ entreprise.nom|escapejs }} ?');">
+                      <i class="fas fa-file-import"></i> Lancer l'import réel
+                    </button>
+                  {% endif %}
+                  <a href="{% url 'exportImportTable' %}" class="btn btn-light">Annuler</a>
+                </form>
+              {% else %}
+                <a href="{% url 'exportImportTable' %}" class="btn btn-secondary">Importer une autre table</a>
+              {% endif %}
+            </div>
+          </div>
+        {% else %}
+
+          <div class="card card-primary">
+            <div class="card-header"><h3 class="card-title">Exporter une table de {{ entreprise.nom }}</h3></div>
+            <form method="post">
+              {% csrf_token %}
+              <div class="card-body">
+                <div class="form-group mb-0">
+                  <label for="table">Table</label>
+                  <select name="table" id="table" class="form-control" required>
+                    <option value="">--------</option>
+                    {% for cle, libelle, modele in tables %}<option value="{{ cle }}">{{ libelle }}</option>{% endfor %}
+                  </select>
+                </div>
+              </div>
+              <div class="card-footer">
+                <button type="submit" name="action" value="exporter" class="btn btn-primary"><i class="fas fa-file-excel"></i> Exporter (Excel)</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card card-warning">
+            <div class="card-header"><h3 class="card-title">Importer une table dans {{ entreprise.nom }}</h3></div>
+            <form method="post" enctype="multipart/form-data">
+              {% csrf_token %}
+              <div class="card-body">
+                <p>
+                  Choisissez un fichier exporté ci-dessus (depuis cette entreprise ou une autre). Les lignes déjà
+                  importées ou de même nom sont <strong>mises à jour</strong>, les autres <strong>ajoutées</strong> ;
+                  rien n'est supprimé. Un essai à blanc est fait d'abord.
+                </p>
+                <div class="form-group">
+                  <label for="fichier">Fichier (.xlsx)</label>
+                  <input type="file" name="fichier" id="fichier" class="form-control" accept=".xlsx" required>
+                </div>
+                <div class="form-group mb-0">
+                  <label for="utilisateur_remplacement_import">Utilisateur de remplacement</label>
+                  <select name="utilisateur_remplacement" id="utilisateur_remplacement_import" class="form-control">
+                    <option value="">--------</option>
+                    {% for u in utilisateurs %}<option value="{{ u.pk }}">{{ u.username }} {{ u.first_name }} {{ u.last_name }}</option>{% endfor %}
+                  </select>
+                  <small class="form-text text-muted">
+                    Pour les lignes (ventes, versements…) dont le vendeur/agent n'a pas accès à {{ entreprise.nom }}.
+                  </small>
+                </div>
+              </div>
+              <div class="card-footer">
+                <button type="submit" name="action" value="essai" class="btn btn-warning"><i class="fas fa-flask"></i> Faire l'essai à blanc</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card card-secondary">
+            <div class="card-header"><h3 class="card-title">Ordre d'import</h3></div>
+            <div class="card-body">
+              <p class="mb-2">Importez une table <strong>après</strong> celles auxquelles elle fait référence, dans cet ordre :</p>
+              <ol class="mb-2">{% for cle, libelle, modele in tables %}<li>{{ libelle }}</li>{% endfor %}</ol>
+              <p class="text-muted mb-0">
+                Les données sont copiées telles quelles : importer des ventes ne retire pas de stock, importer des
+                réceptions n'en ajoute pas (le stock vient de la table Produits).
+              </p>
+            </div>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
