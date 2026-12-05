@@ -5869,7 +5869,11 @@ def export_import_table_view(request):
         if chemin is None or not os.path.exists(chemin):
             messages.error(request, "Session d'import expirée ou invalide, veuillez recommencer.")
             return redirect('exportImportTable')
-        rapport = export_table.importer(chemin, entreprise, remplacement, simuler=False)
+        try:
+            rapport = export_table.importer(chemin, entreprise, remplacement, simuler=False)
+        except export_table.ImportTableInvalide as e:
+            messages.error(request, str(e))
+            return redirect('exportImportTable')
         if not rapport['erreurs']:
             os.remove(chemin)
         contexte.update({'rapport': rapport, 'termine': not rapport['erreurs'], 'token': token})
