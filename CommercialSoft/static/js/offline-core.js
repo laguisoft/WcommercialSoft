@@ -21,7 +21,11 @@ if (typeof localforage === "undefined") {
 }
 
 function _csrfToken() {
-  return window.CSRF_TOKEN || "";
+  // Le cookie suit le jeton actuel (Django le change à chaque connexion) ;
+  // window.CSRF_TOKEN, figé au chargement de la page, peut être périmé si
+  // l'utilisateur s'est reconnecté dans un autre onglet depuis.
+  const m = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+  return (m && decodeURIComponent(m[1])) || window.CSRF_TOKEN || "";
 }
 
 // Identifiant local unique (cle de deduplication cote serveur, cf.
