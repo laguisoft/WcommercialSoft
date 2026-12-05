@@ -153,16 +153,23 @@
         <h1 style="text-align: center;color: #2d3e50;font-size: 25px; padding: 0px; margin: 0px;">Inventaire des produits</h1>
 
         <div class="details">
-            <table style="border: solid 1px; width: 100%;">
+            {% comment %}
+              Un petit tableau par bloc de lignes : xhtml2pdf met un temps qui
+              explose avec un seul tableau géant (3 000 produits : 143 s au
+              lieu de 6 s), ce qui faisait échouer l'impression.
+            {% endcomment %}
+            {% for bloc in blocs %}
+            <table style="border: solid 1px; width: 100%;" repeat="1">
                 <thead>
+                    <tr>
                     <th style="width: 15%;">N°</th>
                     <th style="width: 50%;">Libelle</th>
                     <th style="width: 20%;">Qte theorique</th>
                     <th style="width: 15%;">Qte reel</th>
+                    </tr>
                 </thead>
                 <tbody>
-                    {% if listes %}
-                    {% for liste in listes %}
+                    {% for liste in bloc %}
                       <tr>
                         <td style="width: 15%;">{{ liste.id }}</td>
                         <td style="width: 50%;">{{ liste.libelle }}</td>
@@ -170,13 +177,13 @@
                         <td style="width: 15%; text-align: center;"> </td>
                       </tr>
                     {% endfor %}
-                  {% else %}
-                    <tr>
-                      <td colspan="4" style="text-align: center;">Aucun produit disponible pour le moment.</td>
-                    </tr>
-                  {% endif %}
                 </tbody>
             </table>
+            {% empty %}
+            <table style="border: solid 1px; width: 100%;">
+                <tr><td style="text-align: center;">Aucun produit disponible pour le moment.</td></tr>
+            </table>
+            {% endfor %}
         </div>
         <br>
 

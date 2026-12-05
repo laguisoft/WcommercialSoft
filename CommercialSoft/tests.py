@@ -2150,3 +2150,30 @@ class DiagnosticImportApharTests(ImportLegacyApharTests):
         sortie = self._diagnostic()
         self.assertIn("import en double probable", sortie)
         self.assertIn("deux fois", sortie)
+
+
+class PdfInventaireGrosVolumeTests(TestCase):
+    """Impression de l'inventaire : la liste est découpée en petits tableaux
+    (un seul tableau de milliers de lignes faisait échouer l'impression)."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.entreprise = Entreprise.objects.create(nom="Boutique Inventaire", ville="Conakry")
+        user = User.objects.create_user(username="admin_inv", password="secret123", entreprise=self.entreprise)
+        user.user_permissions.add(*Permission.objects.filter(codename="view_produit"))
+        Produit.objects.bulk_create([
+            Produit(entreprise=self.entreprise, libelle=f"Produit {i:04d}", quantite=i, prixAchat=1, prixEnGros=1, prixDetail=1)
+            for i in range(120)
+        ])
+        self.client.login(username="admin_inv", password="secret123")
+
+    def test_pdf_genere_en_plusieurs_tableaux(self):
+        import time
+        from .views import LIGNES_PAR_BLOC_PDF
+        debut = time.time()
+        response = self.client.post(reverse('etatInventaire'), {'idCategorie': '0', 'produitId': '0'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+        self.assertTrue(response.content.startswith(b'%PDF'))
+        self.assertEqual(len(response.context['blocs']), -(-120 // LIGNES_PAR_BLOC_PDF))
+        self.assertLess(time.time() - debut, 30)

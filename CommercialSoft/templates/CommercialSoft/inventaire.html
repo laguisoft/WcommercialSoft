@@ -328,6 +328,10 @@
 
         // Ouvrir une nouvelle fenêtre où le PDF sera affiché
         let pdfWindow = window.open("", "_blank");
+        if (pdfWindow) {
+          pdfWindow.document.write("<p style='font-family:sans-serif;padding:20px'>Préparation de l'inventaire en cours… "
+            + "Avec beaucoup de produits, cela peut prendre jusqu'à une minute. Ne fermez pas cette fenêtre.</p>");
+        }
 
         $.ajax({
             url: "{% url 'etatInventaire' %}",
