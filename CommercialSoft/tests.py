@@ -2003,3 +2003,12 @@ class ExportImportTableTests(TestCase):
                                                     'utilisateur_remplacement': self.vendeur_source.pk})
                 self.assertEqual(essai.status_code, 200)
                 self.assertEqual(essai.context['rapport']['erreurs'], [])
+
+    def test_base_pas_a_jour_message_unique(self):
+        from unittest import mock
+        self._choisir(self.source)
+        fichier = self._exporter('categorie')
+        with mock.patch("django.db.backends.base.introspection.BaseDatabaseIntrospection.table_names", return_value=[]):
+            response = self.client.post(self.url, {'action': 'essai', 'fichier': fichier}, follow=True)
+        self.assertContains(response, "python manage.py migrate")
+        self.assertNotContains(response, "Ligne ")

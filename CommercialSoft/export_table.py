@@ -169,6 +169,12 @@ def importer(chemin, entreprise, utilisateur_remplacement, simuler=True):
     """Importe le fichier dans `entreprise`. Renvoie un rapport
     {'table', 'libelle', 'source', 'crees', 'mis_a_jour', 'erreurs', 'avertissements'}.
     Avec simuler=True ou s'il y a des erreurs, rien n'est enregistré."""
+    from django.db import connection
+    if CorrespondanceImportTable._meta.db_table not in connection.introspection.table_names():
+        raise ImportTableInvalide(
+            "La base de données n'est pas à jour (table des correspondances absente). "
+            "Lancez « python manage.py migrate » sur le serveur, puis rechargez l'application."
+        )
     info, colonnes, lignes = lire(chemin)
     cle = info['table']
     libelle, modele = TABLES_PAR_CLE[cle]
