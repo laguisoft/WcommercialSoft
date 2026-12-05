@@ -2429,7 +2429,7 @@ class InventaireComptageTests(TestCase):
         detail = self.client.get(reverse("inventaireRapport", args=[inv.id]), {"prix": "detail"}).context["totaux"]
         self.assertEqual(detail["theorique"], 10 * 1500 + 5 * 2500 + 4 * 700)
 
-        self.client.post(reverse("inventaireCloturer", args=[inv.id]))
+        self.client.post(reverse("inventaireCloturer", args=[inv.id]), {"non_comptes": "zero"})
         for p, attendu in ((self.riz, 9), (self.huile, 5), (self.sucre, 0)):
             p.refresh_from_db()
             self.assertEqual(p.quantite, attendu, p.libelle)
@@ -2456,7 +2456,7 @@ class InventaireComptageTests(TestCase):
         self.client.login(username="vendeur_inv", password="secret123")
         self.assertEqual(self.client.get(reverse("inventaireSaisie")).status_code, 200)
         self.assertNotEqual(self.client.get(reverse("inventaireRapport", args=[inv.id])).status_code, 200)
-        self.assertNotEqual(self.client.post(reverse("inventaireCloturer", args=[inv.id])).status_code, 200)
+        self.assertNotEqual(self.client.post(reverse("inventaireCloturer", args=[inv.id]), {"non_comptes": "zero"}).status_code, 200)
         self.riz.refresh_from_db()
         self.assertEqual(self.riz.quantite, 10)
 
@@ -2476,7 +2476,7 @@ class InventaireComptageTests(TestCase):
         self.sucre.refresh_from_db()
         self.huile.refresh_from_db()
         avant_sucre, avant_huile = self.sucre.datePeremption, self.huile.datePeremption
-        self.client.post(reverse("inventaireCloturer", args=[inv.id]))
+        self.client.post(reverse("inventaireCloturer", args=[inv.id]), {"non_comptes": "zero"})
         for p in (self.riz, self.sucre, self.huile):
             p.refresh_from_db()
         self.assertEqual(self.riz.quantite, 6)
@@ -2503,3 +2503,34 @@ class InventaireComptageTests(TestCase):
         self.assertIn("synchroInventaire", html)
         self.assertIn(reverse("api_sync_inventaire"), html)
         self.assertNotIn('src="/static/js/offline-core.js', html)
+
+    def _cloturer_avec(self, **donnees):
+        inv = self._creer()
+        self._feuille(inv, [(self.riz, 7)], "nc-" + str(donnees))
+        reponse = self.client.post(reverse("inventaireCloturer", args=[inv.id]), donnees)
+        for p in (self.riz, self.huile, self.sucre):
+            p.refresh_from_db()
+        inv.refresh_from_db()
+        return inv, reponse
+
+    def test_cloture_sans_choix_pour_les_non_comptes_refusee(self):
+        from .models import Inventaire
+        inv, _ = self._cloturer_avec()
+        self.assertEqual(inv.statut, Inventaire.OUVERT)
+        self.assertEqual((self.riz.quantite, self.huile.quantite), (10, 5))
+
+    def test_cloture_non_comptes_au_stock_theorique(self):
+        inv, _ = self._cloturer_avec(non_comptes="theorique")
+        self.assertEqual((self.riz.quantite, self.huile.quantite, self.sucre.quantite), (7, 5, 4))
+        totaux = self.client.get(reverse("inventaireRapport", args=[inv.id])).context["totaux"]
+        self.assertEqual(totaux["ecart"], (7 - 10) * 1000)  # seul le riz a un écart
+
+    def test_cloture_non_comptes_a_une_valeur(self):
+        inv, _ = self._cloturer_avec(non_comptes="valeur", valeur_non_comptes="2")
+        self.assertEqual((self.riz.quantite, self.huile.quantite, self.sucre.quantite), (7, 2, 2))
+        self.assertEqual((inv.non_comptes, inv.valeur_non_comptes), ("valeur", 2))
+
+    def test_cloture_valeur_manquante_refusee(self):
+        from .models import Inventaire
+        inv, _ = self._cloturer_avec(non_comptes="valeur", valeur_non_comptes="")
+        self.assertEqual(inv.statut, Inventaire.OUVERT)

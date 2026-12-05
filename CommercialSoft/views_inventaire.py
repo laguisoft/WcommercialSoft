@@ -153,6 +153,20 @@ def inventaire_supprimer(request, pk):
 @user_passes_test(est_admin_ou_gestionnaire)
 @require_POST
 def inventaire_cloturer(request, pk):
+    # Que faire des produits que personne n'a comptés : choix obligatoire
+    choix = request.POST.get('non_comptes')
+    valeur = None
+    if choix not in (Inventaire.NON_COMPTES_ZERO, Inventaire.NON_COMPTES_THEORIQUE, Inventaire.NON_COMPTES_VALEUR):
+        messages.error(request, "Choisissez ce qu'il faut faire des produits non comptés avant de clôturer.")
+        return redirect('inventaireRapport', pk=pk)
+    if choix == Inventaire.NON_COMPTES_VALEUR:
+        try:
+            valeur = int(request.POST.get('valeur_non_comptes', ''))
+        except ValueError:
+            valeur = -1
+        if valeur < 0:
+            messages.error(request, "Indiquez le stock (0 ou plus) à donner aux produits non comptés.")
+            return redirect('inventaireRapport', pk=pk)
     with transaction.atomic():
         inventaire = get_object_or_404(Inventaire.objects.select_for_update(), pk=pk)
         if not inventaire.est_ouvert:
@@ -168,7 +182,14 @@ def inventaire_cloturer(request, pk):
         produits = Produit.objects.select_for_update().in_bulk([s.produit_id for s in stocks])
         modifies = []
         for s in stocks:
-            s.quantite_reelle = comptes.get(s.produit_id, 0)
+            if s.produit_id in comptes:
+                s.quantite_reelle = comptes[s.produit_id]
+            elif choix == Inventaire.NON_COMPTES_THEORIQUE:
+                s.quantite_reelle = s.quantite_theorique
+            elif choix == Inventaire.NON_COMPTES_VALEUR:
+                s.quantite_reelle = valeur
+            else:
+                s.quantite_reelle = 0
             produit = produits.get(s.produit_id)
             if produit is not None:
                 produit.quantite = s.quantite_reelle
@@ -185,8 +206,17 @@ def inventaire_cloturer(request, pk):
         inventaire.statut = Inventaire.CLOTURE
         inventaire.cloture_par = request.user
         inventaire.date_cloture = timezone.now()
-        inventaire.save(update_fields=['statut', 'cloture_par', 'date_cloture'])
-    messages.success(request, f"Inventaire clôturé : le stock de {len(modifies)} produit(s) a été remplacé par le stock réel.")
+        inventaire.non_comptes = choix
+        inventaire.valeur_non_comptes = valeur
+        inventaire.save(update_fields=['statut', 'cloture_par', 'date_cloture', 'non_comptes', 'valeur_non_comptes'])
+    nb_non_comptes = sum(1 for s in stocks if s.produit_id not in comptes)
+    suite = {
+        Inventaire.NON_COMPTES_ZERO: "mis à 0",
+        Inventaire.NON_COMPTES_THEORIQUE: "laissé au stock théorique",
+        Inventaire.NON_COMPTES_VALEUR: f"fixé à {valeur}",
+    }[choix]
+    messages.success(request, f"Inventaire clôturé : stock réel appliqué aux {len(stocks) - nb_non_comptes} produit(s) "
+                              f"comptés ; stock des {nb_non_comptes} produit(s) non comptés {suite}.")
     return redirect('inventaireRapport', pk=pk)
 
 
