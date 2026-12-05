@@ -2354,3 +2354,108 @@ class SyncVenteProduitIntrouvableTests(QuantiteMaxVenteTests):
                                  lignes=[{"produit_id": self.huile.id, "nom": "Huile", "quantite": 1, "prix": 1}])
         self.assertEqual(response.status_code, 400)
         self.assertIn("Client du prêt introuvable", response.json()["message"])
+
+
+class InventaireComptageTests(TestCase):
+    """Inventaire saisi comme une réception, depuis plusieurs postes/comptes :
+    stock théorique figé à la création, réel = somme des comptages (0 si non
+    compté), écart en montant au prix choisi, clôture = stock remplacé."""
+
+    def setUp(self):
+        from .models import Inventaire  # noqa: F401
+        User = get_user_model()
+        self.entreprise = Entreprise.objects.create(nom="Boutique Inventaire", ville="Conakry")
+        self.autre = Entreprise.objects.create(nom="Autre Inventaire", ville="Kindia")
+        self.admin = User.objects.create_user(username="admin_inv", password="secret123", entreprise=self.entreprise)
+        self.admin.groups.add(Group.objects.get_or_create(name="Administrateur")[0])
+        self.vendeur = User.objects.create_user(username="vendeur_inv", password="secret123", entreprise=self.entreprise)
+        self.vendeur.groups.add(Group.objects.get_or_create(name="Utilisateur")[0])
+        cat = Categorie.objects.create(entreprise=self.entreprise, nom="Divers")
+        def produit(libelle, qte, pa, pd):
+            return Produit.objects.create(entreprise=self.entreprise, categorie=cat, libelle=libelle, quantite=qte,
+                                          prixAchat=pa, prixEnGros=pa, prixDetail=pd)
+        self.riz = produit("Riz", 10, 1000, 1500)
+        self.huile = produit("Huile", 5, 2000, 2500)
+        self.sucre = produit("Sucre", 4, 500, 700)
+        Produit.objects.create(entreprise=self.autre, libelle="Riz", quantite=99, prixAchat=1, prixEnGros=1, prixDetail=1)
+
+    def _creer(self):
+        from .models import Inventaire
+        self.client.login(username="admin_inv", password="secret123")
+        self.client.post(reverse("inventairesListe"), {"libelle": "Fin d'année", "date": "2026-12-05"})
+        return Inventaire.all_objects.get(entreprise=self.entreprise)
+
+    def _feuille(self, inventaire, lignes, id_local):
+        return self.client.post(reverse("api_sync_inventaire"), content_type="application/json", data=json.dumps({
+            "id_local": id_local, "inventaire": inventaire.id, "date": "2026-12-05",
+            "lignes": [{"produit_id": p.id, "quantite": q} for p, q in lignes],
+        }))
+
+    def test_creation_fige_le_stock_theorique_de_l_entreprise(self):
+        from .models import InventaireStock
+        inv = self._creer()
+        stocks = InventaireStock.all_objects.filter(inventaire=inv)
+        self.assertEqual(stocks.count(), 3)
+        self.assertEqual(stocks.get(produit=self.riz).quantite_theorique, 10)
+        # Une vente après la création ne change pas le théorique
+        Produit.all_objects.filter(pk=self.riz.pk).update(quantite=8)
+        self.assertEqual(stocks.get(produit=self.riz).quantite_theorique, 10)
+
+    def test_un_seul_inventaire_ouvert(self):
+        from .models import Inventaire
+        self._creer()
+        self.client.post(reverse("inventairesListe"), {"libelle": "Deuxième"})
+        self.assertEqual(Inventaire.all_objects.filter(entreprise=self.entreprise).count(), 1)
+
+    def test_plusieurs_postes_rapport_et_cloture(self):
+        from .models import Inventaire
+        inv = self._creer()
+        # Poste 1 (administrateur) et poste 2 (simple utilisateur) comptent le riz chacun dans un rayon
+        self.assertEqual(self._feuille(inv, [(self.riz, 6), (self.huile, 5)], "poste1-a").status_code, 200)
+        self.client.login(username="vendeur_inv", password="secret123")
+        self.assertEqual(self._feuille(inv, [(self.riz, 3)], "poste2-a").status_code, 200)
+        # Rejeu du même envoi : pas compté deux fois
+        self.assertEqual(self._feuille(inv, [(self.riz, 3)], "poste2-a").status_code, 200)
+
+        self.client.login(username="admin_inv", password="secret123")
+        rapport = self.client.get(reverse("inventaireRapport", args=[inv.id]))
+        totaux = rapport.context["totaux"]
+        # Théorique (prix d'achat) : 10*1000 + 5*2000 + 4*500 = 22 000
+        # Réel : riz 9*1000 + huile 5*2000 + sucre non compté 0 = 19 000
+        self.assertEqual(totaux["theorique"], 22000)
+        self.assertEqual(totaux["reel"], 19000)
+        self.assertEqual(totaux["ecart"], -3000)
+        self.assertEqual(totaux["nb_non_comptes"], 1)
+        detail = self.client.get(reverse("inventaireRapport", args=[inv.id]), {"prix": "detail"}).context["totaux"]
+        self.assertEqual(detail["theorique"], 10 * 1500 + 5 * 2500 + 4 * 700)
+
+        self.client.post(reverse("inventaireCloturer", args=[inv.id]))
+        for p, attendu in ((self.riz, 9), (self.huile, 5), (self.sucre, 0)):
+            p.refresh_from_db()
+            self.assertEqual(p.quantite, attendu, p.libelle)
+        inv.refresh_from_db()
+        self.assertEqual(inv.statut, Inventaire.CLOTURE)
+        # Feuille arrivée après la clôture : refusée définitivement, stock inchangé
+        refus = self._feuille(inv, [(self.riz, 50)], "poste3-tard")
+        self.assertEqual(refus.status_code, 409)
+        self.assertTrue(refus.json()["definitif"])
+        self.riz.refresh_from_db()
+        self.assertEqual(self.riz.quantite, 9)
+        # Le rapport après clôture reste celui de la clôture
+        self.assertEqual(self.client.get(reverse("inventaireRapport", args=[inv.id])).context["totaux"]["reel"], 19000)
+
+    def test_produit_d_une_autre_entreprise_ignore(self):
+        from .models import InventaireLigne
+        inv = self._creer()
+        etranger = Produit.all_objects.get(entreprise=self.autre)
+        self._feuille(inv, [(self.riz, 2), (etranger, 7)], "poste1-b")
+        self.assertEqual(list(InventaireLigne.all_objects.values_list("produit_id", flat=True)), [self.riz.id])
+
+    def test_simple_utilisateur_ne_voit_pas_le_rapport(self):
+        inv = self._creer()
+        self.client.login(username="vendeur_inv", password="secret123")
+        self.assertEqual(self.client.get(reverse("inventaireSaisie")).status_code, 200)
+        self.assertNotEqual(self.client.get(reverse("inventaireRapport", args=[inv.id])).status_code, 200)
+        self.assertNotEqual(self.client.post(reverse("inventaireCloturer", args=[inv.id])).status_code, 200)
+        self.riz.refresh_from_db()
+        self.assertEqual(self.riz.quantite, 10)

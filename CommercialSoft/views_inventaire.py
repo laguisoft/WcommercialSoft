@@ -1,0 +1,299 @@
+"""Inventaire par comptage.
+
+1. Un administrateur / gestionnaire crée l'inventaire : le stock et les prix
+   de tous les produits sont figés (stock théorique).
+2. Chaque poste (plusieurs machines, plusieurs comptes) saisit ce qu'il
+   compte, comme une réception : la feuille est gardée sur le poste puis
+   synchronisée (/commerce/api/sync/inventaire/).
+3. Le rapport compare théorique et réel (somme des comptages ; un produit
+   que personne n'a compté vaut 0), en quantité et en montant.
+4. La clôture remplace le stock de chaque produit par le réel et verrouille
+   l'inventaire.
+"""
+import json
+from collections import defaultdict
+from decimal import Decimal
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required, user_passes_test
+from django.db import transaction
+from django.db.models import Count, Sum
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.utils.dateparse import parse_date
+from django.views.decorators.http import require_GET, require_POST
+
+from .models import Inventaire, InventaireLigne, InventaireSaisie, InventaireStock, Produit
+from .views import est_admin_ou_gestionnaire
+
+GROUPES_SAISIE = ['Administrateur', 'Gestionnaire', 'Comptable', 'Utilisateur']
+
+PRIX = {
+    'achat': ('prixAchat', "Prix d'achat"),
+    'gros': ('prixEnGros', 'Prix en gros'),
+    'detail': ('prixDetail', 'Prix détail'),
+}
+
+
+def peut_saisir_inventaire(user):
+    """Tous les comptes de la boutique (pas ceux du portail client)."""
+    return user.is_superuser or user.groups.filter(name__in=GROUPES_SAISIE).exists()
+
+
+def _figer_stock(inventaire, produits):
+    InventaireStock.objects.bulk_create([
+        InventaireStock(
+            entreprise_id=inventaire.entreprise_id, inventaire=inventaire, produit_id=p.id,
+            quantite_theorique=p.quantite, prixAchat=p.prixAchat or 0,
+            prixEnGros=p.prixEnGros or 0, prixDetail=p.prixDetail or 0,
+        ) for p in produits
+    ], batch_size=500)
+
+
+def quantites_comptees(inventaire):
+    """{produit_id: quantité comptée (somme de tous les postes)}."""
+    return dict(
+        InventaireLigne.objects.filter(saisie__inventaire=inventaire)
+        .values('produit').annotate(q=Sum('quantite')).values_list('produit', 'q')
+    )
+
+
+def etat_inventaire(inventaire, prix='achat'):
+    champ = PRIX.get(prix, PRIX['achat'])[0]
+    comptes = quantites_comptees(inventaire)
+    lignes = []
+    totaux = {'theorique': Decimal(0), 'reel': Decimal(0), 'ecart': Decimal(0),
+              'nb_comptes': 0, 'nb_non_comptes': 0, 'nb_ecarts': 0}
+    stocks = (InventaireStock.objects.filter(inventaire=inventaire)
+              .select_related('produit').order_by('produit__libelle'))
+    for s in stocks:
+        compte = s.produit_id in comptes
+        if not inventaire.est_ouvert and s.quantite_reelle is not None:
+            reel = s.quantite_reelle
+        else:
+            reel = comptes.get(s.produit_id, 0)
+        p = getattr(s, champ) or Decimal(0)
+        ligne = {
+            'produit': s.produit, 'compte': compte, 'prix': p,
+            'theorique': s.quantite_theorique, 'reel': reel, 'ecart': reel - s.quantite_theorique,
+            'm_theorique': p * s.quantite_theorique, 'm_reel': p * reel,
+        }
+        ligne['m_ecart'] = ligne['m_reel'] - ligne['m_theorique']
+        lignes.append(ligne)
+        totaux['theorique'] += ligne['m_theorique']
+        totaux['reel'] += ligne['m_reel']
+        totaux['ecart'] += ligne['m_ecart']
+        totaux['nb_comptes' if compte else 'nb_non_comptes'] += 1
+        if ligne['ecart']:
+            totaux['nb_ecarts'] += 1
+    return lignes, totaux
+
+
+# --------------------------------------------------------------------------
+# Liste / création / suppression / clôture (administrateur, gestionnaire)
+# --------------------------------------------------------------------------
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
+def inventaires_liste(request):
+    if request.method == 'POST':
+        libelle = (request.POST.get('libelle') or '').strip()
+        date = parse_date(request.POST.get('date') or '') or timezone.localdate()
+        if not libelle:
+            messages.error(request, "Donnez un nom à l'inventaire.")
+        elif Inventaire.objects.filter(statut=Inventaire.OUVERT).exists():
+            messages.error(request, "Un inventaire est déjà ouvert : clôturez-le ou supprimez-le avant d'en créer un autre.")
+        else:
+            with transaction.atomic():
+                inventaire = Inventaire.objects.create(libelle=libelle, date=date, cree_par=request.user)
+                _figer_stock(inventaire, Produit.objects.only('id', 'quantite', 'prixAchat', 'prixEnGros', 'prixDetail'))
+            messages.success(request, f"Inventaire « {libelle} » créé : le stock théorique de "
+                                      f"{inventaire.stocks.count()} produit(s) est figé. Les postes peuvent commencer la saisie.")
+        return redirect('inventairesListe')
+
+    inventaires = Inventaire.objects.select_related('cree_par', 'cloture_par').annotate(
+        nb_saisies=Count('saisies', distinct=True))
+    return render(request, 'CommercialSoft/inventaires_liste.html', {
+        'inventaires': inventaires, 'aujourdhui': timezone.localdate(),
+    })
+
+
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
+@require_POST
+def inventaire_supprimer(request, pk):
+    inventaire = get_object_or_404(Inventaire, pk=pk)
+    if not inventaire.est_ouvert:
+        messages.error(request, "Un inventaire clôturé ne peut pas être supprimé : le stock a déjà été corrigé.")
+    else:
+        inventaire.delete()
+        messages.success(request, f"Inventaire « {inventaire.libelle} » supprimé (le stock n'a pas été modifié).")
+    return redirect('inventairesListe')
+
+
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
+@require_POST
+def inventaire_cloturer(request, pk):
+    with transaction.atomic():
+        inventaire = get_object_or_404(Inventaire.objects.select_for_update(), pk=pk)
+        if not inventaire.est_ouvert:
+            messages.warning(request, "Cet inventaire est déjà clôturé.")
+            return redirect('inventaireRapport', pk=pk)
+        comptes = quantites_comptees(inventaire)
+        stocks = list(InventaireStock.objects.filter(inventaire=inventaire))
+        produits = Produit.objects.select_for_update().in_bulk([s.produit_id for s in stocks])
+        modifies = []
+        for s in stocks:
+            s.quantite_reelle = comptes.get(s.produit_id, 0)
+            produit = produits.get(s.produit_id)
+            if produit is not None:
+                produit.quantite = s.quantite_reelle
+                modifies.append(produit)
+        InventaireStock.objects.bulk_update(stocks, ['quantite_reelle'], batch_size=500)
+        Produit.objects.bulk_update(modifies, ['quantite'], batch_size=500)
+        inventaire.statut = Inventaire.CLOTURE
+        inventaire.cloture_par = request.user
+        inventaire.date_cloture = timezone.now()
+        inventaire.save(update_fields=['statut', 'cloture_par', 'date_cloture'])
+    messages.success(request, f"Inventaire clôturé : le stock de {len(modifies)} produit(s) a été remplacé par le stock réel.")
+    return redirect('inventaireRapport', pk=pk)
+
+
+# --------------------------------------------------------------------------
+# Rapport (théorique / réel / écart)
+# --------------------------------------------------------------------------
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
+def inventaire_rapport(request, pk):
+    inventaire = get_object_or_404(Inventaire, pk=pk)
+    prix = request.GET.get('prix') if request.GET.get('prix') in PRIX else 'achat'
+    filtre = request.GET.get('filtre') or 'tous'
+    lignes, totaux = etat_inventaire(inventaire, prix)
+    if filtre == 'ecarts':
+        lignes = [l for l in lignes if l['ecart']]
+    elif filtre == 'non_comptes':
+        lignes = [l for l in lignes if not l['compte']]
+    elif filtre == 'comptes':
+        lignes = [l for l in lignes if l['compte']]
+    saisies = (InventaireSaisie.objects.filter(inventaire=inventaire).select_related('user')
+               .annotate(nb_lignes=Count('lignes'), nb_articles=Sum('lignes__quantite')))
+    return render(request, 'CommercialSoft/inventaire_rapport.html', {
+        'inventaire': inventaire, 'lignes': lignes, 'totaux': totaux, 'saisies': saisies,
+        'prix': prix, 'prix_choix': [(k, v[1]) for k, v in PRIX.items()], 'libelle_prix': PRIX[prix][1],
+        'filtre': filtre,
+    })
+
+
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
+def inventaire_saisie_detail(request, pk):
+    saisie = get_object_or_404(InventaireSaisie.objects.select_related('inventaire', 'user'), pk=pk)
+    lignes = saisie.lignes.select_related('produit').order_by('produit__libelle')
+    return render(request, 'CommercialSoft/inventaire_saisie_detail.html', {'saisie': saisie, 'lignes': lignes})
+
+
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
+@require_POST
+def inventaire_saisie_supprimer(request, pk):
+    saisie = get_object_or_404(InventaireSaisie.objects.select_related('inventaire'), pk=pk)
+    if not saisie.inventaire.est_ouvert:
+        messages.error(request, "L'inventaire est clôturé : ses saisies ne peuvent plus être modifiées.")
+    else:
+        saisie.delete()
+        messages.success(request, "Saisie supprimée.")
+    return redirect('inventaireRapport', pk=saisie.inventaire_id)
+
+
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
+@require_POST
+def inventaire_ligne_supprimer(request, pk):
+    ligne = get_object_or_404(InventaireLigne.objects.select_related('saisie__inventaire'), pk=pk)
+    saisie = ligne.saisie
+    if not saisie.inventaire.est_ouvert:
+        messages.error(request, "L'inventaire est clôturé : ses saisies ne peuvent plus être modifiées.")
+    else:
+        ligne.delete()
+        messages.success(request, "Ligne supprimée.")
+    return redirect('inventaireSaisieDetail', pk=saisie.pk)
+
+
+# --------------------------------------------------------------------------
+# Saisie (tous les comptes de la boutique, hors ligne possible)
+# --------------------------------------------------------------------------
+@login_required
+@user_passes_test(peut_saisir_inventaire)
+def inventaire_saisie(request):
+    return render(request, 'CommercialSoft/inventaire_saisie.html', {'aujourdhui': timezone.localdate()})
+
+
+@login_required
+@user_passes_test(peut_saisir_inventaire)
+@require_GET
+def api_inventaire(request):
+    produits = list(Produit.objects.order_by('libelle').values('id', 'libelle', 'codebare'))
+    inventaires = [
+        {'id': i.id, 'libelle': i.libelle, 'date': i.date.isoformat()}
+        for i in Inventaire.objects.filter(statut=Inventaire.OUVERT)
+    ]
+    return JsonResponse({'produits': produits, 'inventaires': inventaires})
+
+
+def _refus(message, status=409):
+    # definitif : le poste retire la feuille de sa file (la renvoyer ne changerait rien)
+    return JsonResponse({'success': False, 'definitif': True, 'error': message}, status=status)
+
+
+@login_required
+@user_passes_test(peut_saisir_inventaire)
+@require_POST
+def api_sync_inventaire(request):
+    try:
+        payload = json.loads(request.body.decode('utf-8'))
+    except (ValueError, UnicodeDecodeError):
+        return _refus("Données illisibles.", 400)
+    id_local = (str(payload.get('id_local') or '')[:64]) or None
+    lignes = payload.get('lignes') or []
+    if not lignes:
+        return _refus("Feuille vide.", 400)
+    if id_local and InventaireSaisie.objects.filter(client_uid=id_local).exists():
+        return JsonResponse({'success': True, 'message': 'Feuille déjà synchronisée'})
+
+    quantites = defaultdict(int)
+    for li in lignes:
+        try:
+            pid, qte = int(li.get('produit_id')), int(li.get('quantite'))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if qte >= 0:
+            quantites[pid] += qte
+
+    with transaction.atomic():
+        # Verrou : une feuille ne peut pas arriver pendant la clôture
+        inventaire = Inventaire.objects.select_for_update().filter(pk=payload.get('inventaire')).first()
+        if inventaire is None:
+            return _refus("Inventaire introuvable (il a peut-être été supprimé).")
+        if not inventaire.est_ouvert:
+            return _refus(f"L'inventaire « {inventaire.libelle} » est clôturé : cette feuille n'a pas été prise en compte.")
+        if id_local and InventaireSaisie.objects.filter(client_uid=id_local).exists():
+            return JsonResponse({'success': True, 'message': 'Feuille déjà synchronisée'})
+        produits = Produit.objects.in_bulk(list(quantites))
+        if not produits:
+            return _refus("Aucun des produits de la feuille n'existe plus.", 400)
+
+        saisie = InventaireSaisie.objects.create(
+            inventaire=inventaire, user=request.user, client_uid=id_local,
+            date=parse_date(payload.get('date') or '') or timezone.localdate(),
+        )
+        # Produit créé après l'inventaire : son stock théorique est celui du moment
+        deja = set(InventaireStock.objects.filter(inventaire=inventaire, produit_id__in=produits)
+                   .values_list('produit_id', flat=True))
+        _figer_stock(inventaire, [p for pid, p in produits.items() if pid not in deja])
+        InventaireLigne.objects.bulk_create([
+            InventaireLigne(entreprise_id=inventaire.entreprise_id, saisie=saisie, produit_id=pid, quantite=q)
+            for pid, q in quantites.items() if pid in produits
+        ])
+    ignores = len(quantites) - len(produits)
+    return JsonResponse({'success': True, 'saisie_id': saisie.id, 'ignores': ignores})

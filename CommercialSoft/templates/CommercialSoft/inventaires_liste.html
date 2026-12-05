@@ -1,0 +1,92 @@
+{% extends "CommercialSoft/starter-page.html" %}
+
+{% load static %}
+
+{% block css %}
+    <link rel="stylesheet" href="{% static 'autre/plugins/fontawesome-free/css/all.min.css' %}">
+    <link rel="stylesheet" href="{% static 'autre/dist/css/adminlte.min.css' %}">
+{% endblock %}
+
+{% block corp %}
+<section class="content pt-0">
+  <div class="container-fluid">
+    {% for message in messages %}
+      <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} text-center">{{ message }}</div>
+    {% endfor %}
+
+    <div class="card card-primary">
+      <div class="card-header"><h3 class="card-title">Nouvel inventaire</h3></div>
+      <form method="post">
+        {% csrf_token %}
+        <div class="card-body">
+          <div class="row">
+            <div class="col-md-6">
+              <div class="form-group">
+                <label for="libelle">Nom de l'inventaire</label>
+                <input type="text" name="libelle" id="libelle" class="form-control" maxlength="100" required
+                       placeholder="Ex. : Inventaire de fin d'année {{ aujourdhui.year }}">
+              </div>
+            </div>
+            <div class="col-md-3">
+              <div class="form-group">
+                <label for="date">Date</label>
+                <input type="date" name="date" id="date" class="form-control" value="{{ aujourdhui|date:'Y-m-d' }}">
+              </div>
+            </div>
+            <div class="col-md-3 d-flex align-items-end">
+              <div class="form-group w-100">
+                <button type="submit" class="btn btn-primary w-100"><i class="fas fa-plus"></i> Créer</button>
+              </div>
+            </div>
+          </div>
+          <p class="text-muted mb-0">
+            À la création, le stock de chaque produit est figé : c'est le <strong>stock théorique</strong>.
+            Arrêtez les ventes pendant le comptage, sinon elles apparaîtront dans l'écart.
+            Chaque poste saisit ensuite ce qu'il compte dans <a href="{% url 'inventaireSaisie' %}">Saisie d'inventaire</a>.
+          </p>
+        </div>
+      </form>
+    </div>
+
+    <div class="card card-primary">
+      <div class="card-header"><h3 class="card-title">Inventaires</h3></div>
+      <div class="card-body p-0">
+        <table class="table table-bordered table-hover table-striped table-sm mb-0">
+          <thead>
+            <tr>
+              <th>Nom</th><th class="text-center">Date</th><th class="text-center">État</th>
+              <th class="text-center">Saisies</th><th>Créé par</th><th>Clôturé</th><th class="text-center">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for inv in inventaires %}
+              <tr>
+                <td>{{ inv.libelle }}</td>
+                <td class="text-center">{{ inv.date|date:"d/m/Y" }}</td>
+                <td class="text-center">
+                  {% if inv.est_ouvert %}<span class="badge bg-success">Ouvert</span>{% else %}<span class="badge bg-secondary">Clôturé</span>{% endif %}
+                </td>
+                <td class="text-center">{{ inv.nb_saisies }}</td>
+                <td>{{ inv.cree_par.username|default:"" }}</td>
+                <td>{% if inv.date_cloture %}{{ inv.date_cloture|date:"d/m/Y H:i" }} — {{ inv.cloture_par.username|default:"" }}{% endif %}</td>
+                <td class="text-center text-nowrap">
+                  <a href="{% url 'inventaireRapport' inv.pk %}" class="btn btn-sm btn-info"><i class="fas fa-chart-bar"></i> Rapport</a>
+                  {% if inv.est_ouvert %}
+                    <form method="post" action="{% url 'inventaireSupprimer' inv.pk %}" class="d-inline"
+                          onsubmit="return confirm('Supprimer l\'inventaire « {{ inv.libelle|escapejs }} » et toutes ses saisies ? Le stock ne sera pas modifié.');">
+                      {% csrf_token %}
+                      <button type="submit" class="btn btn-sm btn-danger"><i class="fas fa-trash"></i></button>
+                    </form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="7" class="text-center text-muted">Aucun inventaire.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

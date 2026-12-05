@@ -1,0 +1,163 @@
+{% extends "CommercialSoft/starter-page.html" %}
+
+{% load static %}
+
+{% block css %}
+    <link rel="stylesheet" href="{% static 'autre/plugins/fontawesome-free/css/all.min.css' %}">
+    <link rel="stylesheet" href="{% static 'autre/dist/css/adminlte.min.css' %}">
+    <style>
+      .ecart-neg { color: #dc3545; font-weight: 600; }
+      .ecart-pos { color: #198754; font-weight: 600; }
+    </style>
+{% endblock %}
+
+{% block corp %}
+<section class="content pt-0">
+  <div class="container-fluid">
+    {% for message in messages %}
+      <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} text-center">{{ message }}</div>
+    {% endfor %}
+
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-2">
+      <h4 class="mb-0">
+        {{ inventaire.libelle }} <small class="text-muted">du {{ inventaire.date|date:"d/m/Y" }}</small>
+        {% if inventaire.est_ouvert %}<span class="badge bg-success">Ouvert</span>{% else %}<span class="badge bg-secondary">Clôturé le {{ inventaire.date_cloture|date:"d/m/Y H:i" }}</span>{% endif %}
+      </h4>
+      <a href="{% url 'inventairesListe' %}" class="btn btn-light btn-sm"><i class="fas fa-arrow-left"></i> Inventaires</a>
+    </div>
+
+    <form method="get" class="row g-2 align-items-end mb-3">
+      <div class="col-sm-4 col-md-3">
+        <label for="prix" class="form-label mb-0">Montants calculés au</label>
+        <select name="prix" id="prix" class="form-control" onchange="this.form.submit()">
+          {% for cle, libelle in prix_choix %}<option value="{{ cle }}" {% if cle == prix %}selected{% endif %}>{{ libelle }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-4 col-md-3">
+        <label for="filtre" class="form-label mb-0">Produits</label>
+        <select name="filtre" id="filtre" class="form-control" onchange="this.form.submit()">
+          <option value="tous" {% if filtre == 'tous' %}selected{% endif %}>Tous</option>
+          <option value="ecarts" {% if filtre == 'ecarts' %}selected{% endif %}>Avec un écart</option>
+          <option value="comptes" {% if filtre == 'comptes' %}selected{% endif %}>Comptés</option>
+          <option value="non_comptes" {% if filtre == 'non_comptes' %}selected{% endif %}>Non comptés (réel = 0)</option>
+        </select>
+      </div>
+    </form>
+
+    <div class="row">
+      <div class="col-md-4">
+        <div class="small-box bg-info"><div class="inner">
+          <h3 id="totalTheorique">{{ totaux.theorique|floatformat:"0g" }}</h3><p>Stock théorique ({{ libelle_prix|lower }})</p>
+        </div><div class="icon"><i class="fas fa-boxes"></i></div></div>
+      </div>
+      <div class="col-md-4">
+        <div class="small-box bg-primary"><div class="inner">
+          <h3 id="totalReel">{{ totaux.reel|floatformat:"0g" }}</h3><p>Stock réel inventorié</p>
+        </div><div class="icon"><i class="fas fa-clipboard-check"></i></div></div>
+      </div>
+      <div class="col-md-4">
+        <div class="small-box {% if totaux.ecart < 0 %}bg-danger{% elif totaux.ecart > 0 %}bg-success{% else %}bg-secondary{% endif %}"><div class="inner">
+          <h3 id="totalEcart">{{ totaux.ecart|floatformat:"0g" }}</h3><p>Écart (réel − théorique)</p>
+        </div><div class="icon"><i class="fas fa-balance-scale"></i></div></div>
+      </div>
+    </div>
+    <p class="text-muted">
+      {{ totaux.nb_comptes }} produit(s) compté(s), {{ totaux.nb_non_comptes }} non compté(s) (réel = 0),
+      {{ totaux.nb_ecarts }} avec un écart.
+    </p>
+
+    {% if inventaire.est_ouvert %}
+      <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center">
+        <span>
+          La clôture remplace le stock de chaque produit par le stock réel.
+          <strong>Les {{ totaux.nb_non_comptes }} produit(s) non compté(s) passeront à 0.</strong>
+          Vérifiez que toutes les feuilles des postes sont synchronisées avant de clôturer.
+        </span>
+        <form method="post" action="{% url 'inventaireCloturer' inventaire.pk %}" class="mt-2 mt-md-0"
+              onsubmit="return confirm('Clôturer l\'inventaire ? Le stock de chaque produit sera remplacé par le stock réel ({{ totaux.nb_non_comptes }} produit(s) non compté(s) passeront à 0). Cette opération est définitive.');">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-danger"><i class="fas fa-lock"></i> Clôturer l'inventaire</button>
+        </form>
+      </div>
+    {% endif %}
+
+    <div class="card card-primary">
+      <div class="card-header"><h3 class="card-title">Détail par produit — {{ libelle_prix|lower }}</h3></div>
+      <div class="card-body p-0 table-responsive">
+        <table class="table table-bordered table-hover table-striped table-sm mb-0" id="tableRapport">
+          <thead>
+            <tr>
+              <th>Produit</th>
+              <th class="text-center">Prix</th>
+              <th class="text-center">Qté théorique</th>
+              <th class="text-center">Qté réelle</th>
+              <th class="text-center">Écart</th>
+              <th class="text-end">Montant théorique</th>
+              <th class="text-end">Montant réel</th>
+              <th class="text-end">Montant écart</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for l in lignes %}
+              <tr>
+                <td>{{ l.produit.libelle }}{% if not l.compte %} <span class="badge bg-warning text-dark">non compté</span>{% endif %}</td>
+                <td class="text-center">{{ l.prix|floatformat:"0g" }}</td>
+                <td class="text-center">{{ l.theorique }}</td>
+                <td class="text-center">{{ l.reel }}</td>
+                <td class="text-center {% if l.ecart < 0 %}ecart-neg{% elif l.ecart > 0 %}ecart-pos{% endif %}">{% if l.ecart > 0 %}+{% endif %}{{ l.ecart }}</td>
+                <td class="text-end">{{ l.m_theorique|floatformat:"0g" }}</td>
+                <td class="text-end">{{ l.m_reel|floatformat:"0g" }}</td>
+                <td class="text-end {% if l.m_ecart < 0 %}ecart-neg{% elif l.m_ecart > 0 %}ecart-pos{% endif %}">{{ l.m_ecart|floatformat:"0g" }}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="8" class="text-center text-muted">Aucun produit.</td></tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr class="fw-bold">
+              <td colspan="5" class="text-end">Total (tous les produits)</td>
+              <td class="text-end">{{ totaux.theorique|floatformat:"0g" }}</td>
+              <td class="text-end">{{ totaux.reel|floatformat:"0g" }}</td>
+              <td class="text-end">{{ totaux.ecart|floatformat:"0g" }}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+
+    <div class="card card-secondary">
+      <div class="card-header"><h3 class="card-title">Feuilles de comptage reçues des postes</h3></div>
+      <div class="card-body p-0">
+        <table class="table table-bordered table-sm mb-0">
+          <thead>
+            <tr><th>Reçue le</th><th>Compte</th><th class="text-center">Date</th><th class="text-center">Produits</th><th class="text-center">Articles</th><th class="text-center">Actions</th></tr>
+          </thead>
+          <tbody>
+            {% for s in saisies %}
+              <tr>
+                <td>{{ s.date_enregistrement|date:"d/m/Y H:i" }}</td>
+                <td>{{ s.user.username|default:"" }}</td>
+                <td class="text-center">{{ s.date|date:"d/m/Y" }}</td>
+                <td class="text-center">{{ s.nb_lignes }}</td>
+                <td class="text-center">{{ s.nb_articles|default:0 }}</td>
+                <td class="text-center text-nowrap">
+                  <a href="{% url 'inventaireSaisieDetail' s.pk %}" class="btn btn-sm btn-info"><i class="fas fa-eye"></i> Détail</a>
+                  {% if inventaire.est_ouvert %}
+                    <form method="post" action="{% url 'inventaireSaisieSupprimer' s.pk %}" class="d-inline"
+                          onsubmit="return confirm('Supprimer cette feuille de comptage ?');">
+                      {% csrf_token %}
+                      <button type="submit" class="btn btn-sm btn-danger"><i class="fas fa-trash"></i></button>
+                    </form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="6" class="text-center text-muted">Aucune feuille reçue pour l'instant.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

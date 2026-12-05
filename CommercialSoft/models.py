@@ -411,3 +411,68 @@ class CorrespondanceImportTable(TenantScopedModel):
         constraints = [
             models.UniqueConstraint(fields=['entreprise', 'source', 'modele', 'id_source'], name='correspondance_import_table_unique'),
         ]
+
+
+# ---------------------------------------------------------------------------
+# Inventaire par comptage (saisi comme une réception, depuis plusieurs postes)
+# ---------------------------------------------------------------------------
+class Inventaire(TenantScopedModel):
+    OUVERT, CLOTURE = 'ouvert', 'cloture'
+    libelle = models.CharField(max_length=100)
+    date = models.DateField(default=timezone.localdate)
+    statut = models.CharField(max_length=10, default=OUVERT,
+                              choices=[(OUVERT, 'Ouvert'), (CLOTURE, 'Clôturé')])
+    cree_par = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name='inventaires_crees')
+    date_creation = models.DateTimeField(auto_now_add=True)
+    cloture_par = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name='inventaires_clotures')
+    date_cloture = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-date', '-id']
+
+    @property
+    def est_ouvert(self):
+        return self.statut == self.OUVERT
+
+    def __str__(self):
+        return self.libelle
+
+
+class InventaireStock(TenantScopedModel):
+    """Stock théorique (et prix) de chaque produit, figé à la création de
+    l'inventaire. quantite_reelle est remplie à la clôture."""
+    inventaire = models.ForeignKey(Inventaire, on_delete=models.CASCADE, related_name='stocks')
+    produit = models.ForeignKey(Produit, on_delete=models.CASCADE)
+    quantite_theorique = models.IntegerField()
+    quantite_reelle = models.IntegerField(null=True, blank=True)
+    prixAchat = models.DecimalField(max_digits=30, decimal_places=0, default=0)
+    prixEnGros = models.DecimalField(max_digits=30, decimal_places=0, default=0)
+    prixDetail = models.DecimalField(max_digits=30, decimal_places=0, default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['inventaire', 'produit'], name='inventaire_stock_unique_produit'),
+        ]
+
+
+class InventaireSaisie(TenantScopedModel):
+    """Une feuille de comptage envoyée par un poste (comme une facture de réception)."""
+    inventaire = models.ForeignKey(Inventaire, on_delete=models.CASCADE, related_name='saisies')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    date = models.DateField(default=timezone.localdate)
+    date_enregistrement = models.DateTimeField(auto_now_add=True)
+    client_uid = models.CharField(max_length=64, null=True, blank=True)
+
+    class Meta:
+        ordering = ['-date_enregistrement', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['entreprise', 'client_uid'], name='inventaire_saisie_client_uid_unique'),
+        ]
+
+
+class InventaireLigne(TenantScopedModel):
+    saisie = models.ForeignKey(InventaireSaisie, on_delete=models.CASCADE, related_name='lignes')
+    produit = models.ForeignKey(Produit, on_delete=models.CASCADE)
+    quantite = models.PositiveIntegerField()
