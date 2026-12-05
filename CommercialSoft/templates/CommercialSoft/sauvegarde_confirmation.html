@@ -51,7 +51,7 @@
                 les comptes) seront remplacées par celles de ce fichier. La base actuelle sera d'abord sauvegardée
                 sur le serveur (dossier <code>sauvegardes/</code>).
               </div>
-              <form method="post" action="{% url 'sauvegardeImporter' %}">
+              <form method="post" action="{% url 'sauvegardeImporter' %}" data-progression>
                 {% csrf_token %}
                 <input type="hidden" name="etape" value="2">
                 <input type="hidden" name="token" value="{{ token }}">

@@ -5748,7 +5748,9 @@ def import_entreprise_view(request):
                 mapping[ancien_pk] = {'action': 'lier', 'user_id': int(choix.split(':', 1)[1])}
 
         try:
-            rapport = executer(paquet, entreprise, mapping, request.user)
+            progression = _progression(request)
+            rapport = executer(paquet, entreprise, mapping, request.user, progression=progression)
+            progression.terminer()
         except ValueError as e:
             messages.error(request, str(e))
             return redirect('importEntreprise')
@@ -5767,6 +5769,19 @@ def import_entreprise_view(request):
     })
 
 
+
+
+#---------- Suivi d'avancement des imports / exports ---------------------------
+@login_required
+def progression_tache(request, jeton):
+    """État d'avancement d'un import/export (lu par la fenêtre de progression)."""
+    from .progression import lire
+    return JsonResponse(lire(jeton) or {'etat': 'inconnu'})
+
+
+def _progression(request):
+    from .progression import Progression
+    return Progression.depuis_requete(request)
 
 
 #---------- Export / import d'une table (copie entre entreprises) ---------------------------
@@ -5796,7 +5811,9 @@ def export_import_table_view(request):
             messages.error(request, "Choisissez une table à exporter.")
             return redirect('exportImportTable')
         flux = BytesIO()
-        export_table.exporter(cle, entreprise, flux)
+        progression = _progression(request)
+        export_table.exporter(cle, entreprise, flux, progression)
+        progression.terminer("Export terminé")
         reponse = HttpResponse(flux.getvalue(), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         reponse['Content-Disposition'] = f'attachment; filename="{cle}_{entreprise.slug}_{timezone.localdate():%Y%m%d}.xlsx"'
         return reponse
@@ -5810,9 +5827,12 @@ def export_import_table_view(request):
         if chemin is None or not os.path.exists(chemin):
             messages.error(request, "Session d'import expirée ou invalide, veuillez recommencer.")
             return redirect('exportImportTable')
+        progression = _progression(request)
         try:
-            rapport = export_table.importer(chemin, entreprise, remplacement, simuler=False)
+            rapport = export_table.importer(chemin, entreprise, remplacement, simuler=False, progression=progression)
+            progression.terminer()
         except export_table.ImportTableInvalide as e:
+            progression.echouer(str(e))
             messages.error(request, str(e))
             return redirect('exportImportTable')
         if not rapport['erreurs']:
@@ -5840,9 +5860,12 @@ def export_import_table_view(request):
         if chemin is None or not os.path.exists(chemin):
             messages.error(request, "Choisissez le fichier Excel à importer.")
             return redirect('exportImportTable')
+    progression = _progression(request)
     try:
-        rapport = export_table.importer(chemin, entreprise, remplacement, simuler=True)
+        rapport = export_table.importer(chemin, entreprise, remplacement, simuler=True, progression=progression)
+        progression.terminer()
     except export_table.ImportTableInvalide as e:
+        progression.echouer(str(e))
         os.remove(chemin)
         messages.error(request, str(e))
         return redirect('exportImportTable')
@@ -5851,7 +5874,7 @@ def export_import_table_view(request):
 
 
 #---------- Import depuis l'ancienne application C# (dump « apphar ») ---------------------
-def _executer_import_apphar(chemin, entreprise, dry_run, renommages, partages):
+def _executer_import_apphar(chemin, entreprise, dry_run, renommages, partages, jeton=None):
     """Lance la commande import_legacy_apphar et renvoie (succès, rapport).
     L'entreprise cible est forcée comme entreprise courante pendant l'import :
     sinon le filtrage automatique sur l'entreprise choisie par le
@@ -5870,15 +5893,19 @@ def _executer_import_apphar(chemin, entreprise, dry_run, renommages, partages):
             'import_legacy_apphar', chemin,
             entreprise=entreprise.nom, dry_run=dry_run,
             rename_login=renommages, partage_utilisateur=partages,
-            stdout=sortie, no_color=True,
+            progression=jeton, stdout=sortie, no_color=True,
         )
-        return True, sortie.getvalue()
+        resultat = True, sortie.getvalue()
     except CommandError as e:
-        return False, str(e)
+        resultat = False, str(e)
     except Exception as e:
-        return False, f"Import interrompu, rien n'a été enregistré : {e}"
+        resultat = False, f"Import interrompu, rien n'a été enregistré : {e}"
     finally:
         set_current_entreprise(precedente)
+    from .progression import Progression
+    suivi = Progression(jeton)
+    suivi.terminer() if resultat[0] else suivi.echouer(resultat[1])
+    return resultat
 
 
 def _options_import_apphar(request):
@@ -5921,7 +5948,7 @@ def import_ancienne_application_view(request):
         if chemin is None or not os.path.exists(chemin):
             messages.error(request, "Session d'import expirée ou invalide, veuillez recommencer.")
             return redirect('importAncienneApplication')
-        succes, rapport = _executer_import_apphar(chemin, entreprise, False, renommages, partages)
+        succes, rapport = _executer_import_apphar(chemin, entreprise, False, renommages, partages, request.POST.get('progression'))
         if succes:
             os.remove(chemin)
             contexte.update({'rapport': rapport, 'termine': True})
@@ -5952,7 +5979,7 @@ def import_ancienne_application_view(request):
         messages.error(request, "Veuillez choisir le fichier .sql de l'ancienne application.")
         return redirect('importAncienneApplication')
 
-    succes, rapport = _executer_import_apphar(chemin, entreprise, True, renommages, partages)
+    succes, rapport = _executer_import_apphar(chemin, entreprise, True, renommages, partages, request.POST.get('progression'))
     contexte.update({'token': token, 'nom_fichier': nom_fichier})
     contexte['rapport' if succes else 'erreur'] = rapport
     if succes:
@@ -5980,9 +6007,11 @@ def sauvegarde_exporter(request):
     os.makedirs(settings.IMPORT_TEMP_DIR, exist_ok=True)
     _nettoyer_temp_import()
     chemin = os.path.join(settings.IMPORT_TEMP_DIR, f"wcs_export_{uuid.uuid4().hex}.json.gz")
+    progression = _progression(request)
     try:
-        sauvegarde.exporter(chemin)
+        sauvegarde.exporter(chemin, progression)
         fichier = open(chemin, 'rb')
+        progression.terminer("Sauvegarde prête")
     except OSError as e:
         messages.error(request, f"Impossible de créer la sauvegarde ({e.strerror or e}). L'espace disque du serveur est peut-être plein.")
         return redirect('sauvegarde')
@@ -6011,10 +6040,13 @@ def sauvegarde_importer(request):
         if request.POST.get('confirmation', '').strip() != 'RESTAURER':
             messages.error(request, "Restauration annulée : tapez RESTAURER pour confirmer.")
             return redirect('sauvegarde')
+        progression = _progression(request)
         try:
+            progression.etape("Lecture de la sauvegarde")
             contenu = sauvegarde.lire(chemin)
-            securite = sauvegarde.sauvegarde_de_securite(settings.SAUVEGARDE_DIR)
-            sauvegarde.restaurer(contenu, settings.IMPORT_TEMP_DIR)
+            securite = sauvegarde.sauvegarde_de_securite(settings.SAUVEGARDE_DIR, progression=progression)
+            sauvegarde.restaurer(contenu, settings.IMPORT_TEMP_DIR, progression=progression)
+            progression.terminer()
         except sauvegarde.SauvegardeInvalide as e:
             messages.error(request, str(e))
             return redirect('sauvegarde')

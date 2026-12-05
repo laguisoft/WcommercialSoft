@@ -53,8 +53,10 @@ def _migrations_appliquees():
     return sorted(MigrationRecorder.Migration.objects.values_list('app', 'name'))
 
 
-def exporter(chemin):
+def exporter(chemin, progression=None):
     """Écrit la sauvegarde complète de la base dans le fichier .json.gz `chemin`."""
+    if progression:
+        progression.etape("Export de toute la base")
     tampon = io.StringIO()
     call_command(
         'dumpdata',
@@ -112,7 +114,7 @@ def resume(sauvegarde):
     return sorted(compteurs.items())
 
 
-def restaurer(sauvegarde, dossier_temp):
+def restaurer(sauvegarde, dossier_temp, progression=None):
     """Remplace TOUTES les données de la base par celles de la sauvegarde.
     Transaction unique : en cas d'erreur, la base reste comme avant."""
     manquantes = migrations_manquantes(sauvegarde)
@@ -129,23 +131,32 @@ def restaurer(sauvegarde, dossier_temp):
         json.dump(sauvegarde['objets'], f)
     try:
         with transaction.atomic():
+            modeles = _modeles_sauvegardes()
+            if progression:
+                progression.etape("Suppression des données actuelles", len(modeles))
             with connection.constraint_checks_disabled():
                 with connection.cursor() as curseur:
-                    for modele in _modeles_sauvegardes():
+                    for i, modele in enumerate(modeles, start=1):
                         curseur.execute(f"DELETE FROM {connection.ops.quote_name(modele._meta.db_table)}")
+                        if progression:
+                            progression.avancer(i)
+            if progression:
+                progression.etape(f"Chargement de la sauvegarde ({len(sauvegarde['objets'])} éléments)")
             call_command('loaddata', fixture, verbosity=0)
     finally:
         if os.path.exists(fixture):
             os.remove(fixture)
 
 
-def sauvegarde_de_securite(dossier, garder=3):
+def sauvegarde_de_securite(dossier, garder=3, progression=None):
     """Sauvegarde automatique de la base actuelle avant une restauration,
     pour pouvoir revenir en arrière. Garde les `garder` plus récentes."""
     os.makedirs(dossier, exist_ok=True)
     nom = f"avant_restauration_{timezone.localtime():%Y%m%d_%H%M%S}.json.gz"
     chemin = os.path.join(dossier, nom)
     try:
+        if progression:
+            progression.etape("Sauvegarde de sécurité de la base actuelle")
         exporter(chemin)
     except Exception:
         if os.path.exists(chemin):

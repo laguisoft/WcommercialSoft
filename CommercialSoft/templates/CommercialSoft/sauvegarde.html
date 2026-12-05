@@ -30,7 +30,7 @@
             <p class="text-danger mb-3">
               <i class="fas fa-lock"></i> Ce fichier contient des données sensibles : gardez-le en lieu sûr.
             </p>
-            <form method="post" action="{% url 'sauvegardeExporter' %}">
+            <form method="post" action="{% url 'sauvegardeExporter' %}" data-progression data-telechargement>
               {% csrf_token %}
               <button type="submit" class="btn btn-primary"><i class="fas fa-download"></i> Télécharger la sauvegarde</button>
             </form>
@@ -47,7 +47,7 @@
               du fichier. Un aperçu vous sera montré avant toute modification, et la base actuelle sera
               automatiquement sauvegardée sur le serveur avant la restauration.
             </p>
-            <form method="post" action="{% url 'sauvegardeImporter' %}" enctype="multipart/form-data">
+            <form method="post" action="{% url 'sauvegardeImporter' %}" enctype="multipart/form-data" data-progression>
               {% csrf_token %}
               <input type="hidden" name="etape" value="1">
               <div class="form-group">

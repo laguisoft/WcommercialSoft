@@ -2012,3 +2012,63 @@ class ExportImportTableTests(TestCase):
             response = self.client.post(self.url, {'action': 'essai', 'fichier': fichier}, follow=True)
         self.assertContains(response, "python manage.py migrate")
         self.assertNotContains(response, "Ligne ")
+
+
+class ProgressionImportsTests(TestCase):
+    """Fenêtre de progression : chaque import/export publie son avancement,
+    lisible par /commerce/progression/<jeton>/ pendant et après le traitement."""
+
+    JETON = "0123456789abcdef0123456789abcdef"
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from django.test import override_settings
+        dossier = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, dossier, ignore_errors=True)
+        reglage = override_settings(IMPORT_TEMP_DIR=dossier)
+        reglage.enable()
+        self.addCleanup(reglage.disable)
+        User = get_user_model()
+        self.entreprise = Entreprise.objects.create(nom="Boutique Progression", ville="Conakry")
+        self.cible = Entreprise.objects.create(nom="Boutique Legacy", ville="Conakry")
+        Categorie.objects.create(entreprise=self.entreprise, nom="Divers")
+        User.objects.create_superuser(username="root_prog", password="secret123")
+        self.client.login(username="root_prog", password="secret123")
+        self.client.post(reverse('choisir_entreprise'), data={'entreprise_id': self.entreprise.id})
+
+    def _etat(self):
+        return self.client.get(reverse('progressionTache', args=[self.JETON])).json()
+
+    def test_module_publie_les_etapes(self):
+        from .progression import Progression, lire
+        suivi = Progression(self.JETON)
+        list(suivi.suivre(range(5), "Produits"))
+        etat = lire(self.JETON)
+        self.assertEqual((etat['etape'], etat['fait'], etat['total'], etat['etat']), ("Produits", 5, 5, "en_cours"))
+        suivi.terminer()
+        self.assertEqual(lire(self.JETON)['etat'], "termine")
+
+    def test_jeton_invalide_ignore(self):
+        from .progression import Progression, chemin
+        self.assertIsNone(chemin("../../etc/passwd"))
+        Progression("../../x").etape("rien")  # ne fait rien, ne lève pas
+        self.assertEqual(self.client.get(reverse('progressionTache', args=["inconnu"])).json(), {'etat': 'inconnu'})
+
+    def test_export_de_table_publie_sa_progression(self):
+        self.client.post(reverse('exportImportTable'), {'action': 'exporter', 'table': 'categorie', 'progression': self.JETON})
+        self.assertEqual(self._etat()['etat'], "termine")
+
+    def test_import_ancienne_application_publie_sa_progression(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        fichier = SimpleUploadedFile("apphar.sql", ImportLegacyApharTests.DUMP.encode())
+        self.client.post(reverse('importAncienneApplication'), {
+            'etape': '1', 'fichier': fichier, 'entreprise_id': self.cible.id, 'progression': self.JETON,
+        })
+        self.assertEqual(self._etat()['etat'], "termine")
+
+    def test_fenetre_presente_et_formulaires_marques(self):
+        page = self.client.get(reverse('exportImportTable'))
+        self.assertContains(page, 'id="wcsProgression"')
+        self.assertContains(page, "data-progression data-telechargement")
+        self.assertContains(self.client.get(reverse('sauvegarde')), "data-progression")

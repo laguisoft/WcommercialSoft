@@ -32,7 +32,7 @@
               utilisateurs à rattacher) vous sera présenté avant toute confirmation.
             </p>
 
-            <form method="post" enctype="multipart/form-data">
+            <form method="post" enctype="multipart/form-data" data-progression>
               {% csrf_token %}
               <input type="hidden" name="etape" value="1">
               <div class="form-group">
