@@ -143,13 +143,16 @@ class Command(BaseCommand):
                 f"Aucune entreprise nommee \"{options['entreprise']}\"."
             ) from exc
 
-        if not options['force'] and not options['dry_run'] and Commande.objects.filter(entreprise=entreprise).exists():
-            raise CommandError(
-                f"L'entreprise \"{entreprise.nom}\" a deja des ventes enregistrees. "
-                "Un nouvel import creerait des doublons (ventes, prets, versements...). "
-                "Relancez avec --force uniquement si vous etes sur de vouloir "
-                "importer une seconde fois (ex : apres avoir vide la base manuellement)."
-            )
+        def verifier_aucune_vente():
+            if not options['force'] and not options['dry_run'] and Commande.all_objects.filter(entreprise=entreprise).exists():
+                raise CommandError(
+                    f"L'entreprise \"{entreprise.nom}\" a deja des ventes enregistrees. "
+                    "Un nouvel import creerait des doublons (ventes, prets, versements...). "
+                    "Relancez avec --force uniquement si vous etes sur de vouloir "
+                    "importer une seconde fois (ex : apres avoir vide la base manuellement)."
+                )
+
+        verifier_aucune_vente()
 
         renommages = {}
         for paire in options['rename_login']:
@@ -178,6 +181,11 @@ class Command(BaseCommand):
         avertissements = []
 
         with transaction.atomic():
+            # Verrou sur l'entreprise : un second import lancé en même temps
+            # attend la fin du premier, puis voit ses ventes et s'arrête.
+            Entreprise.objects.select_for_update().get(pk=entreprise.pk)
+            verifier_aucune_vente()
+
             # ---------------------------------------------------------- Utilisateurs
             user_par_codeu = {}
             for row in lignes('utilisateur'):
@@ -303,17 +311,20 @@ class Command(BaseCommand):
                 categorie_par_codet[row['CODET']] = categorie
 
             # -------------------------------------------------------------- Produit
-            produit_par_codep = {}
+            # Créés par lots (une requête par produit était trop lente sur MySQL)
+            par_libelle = {p.libelle: p for p in Produit.all_objects.filter(entreprise=entreprise)}
+            libelle_par_codep = {}
+            nouveaux_produits = []
             quantites_totales_negatives = 0
             for row in lignes('produit'):
                 libelle = row['LIBP'].strip()
-                existant = Produit.objects.filter(entreprise=entreprise, libelle=libelle).first()
+                existant = par_libelle.get(libelle)
                 if existant and (existant.codebare or '').strip() != (row['CODEP'] or '').strip():
                     # Même libellé mais autre produit (code différent) : le
                     # libellé est unique dans le nouveau modèle, on le distingue
                     # au lieu de fusionner deux produits différents.
                     n = 2
-                    while Produit.objects.filter(entreprise=entreprise, libelle=f"{libelle[:55]} ({n})").exists():
+                    while f"{libelle[:55]} ({n})" in par_libelle:
                         n += 1
                     nouveau_libelle = f"{libelle[:55]} ({n})"
                     avertissements.append(
@@ -322,10 +333,10 @@ class Command(BaseCommand):
                         f"sous « {nouveau_libelle} »."
                     )
                     libelle = nouveau_libelle
-                produit, _ = Produit.objects.get_or_create(
-                    entreprise=entreprise,
-                    libelle=libelle,
-                    defaults=dict(
+                if libelle not in par_libelle:
+                    produit = Produit(
+                        entreprise=entreprise,
+                        libelle=libelle,
                         codebare=row['CODEP'],
                         categorie=categorie_par_codet.get(row['CODET']),
                         quantite=row['QTEP'] or 0,
@@ -339,11 +350,16 @@ class Command(BaseCommand):
                         # Cumul des entrées : parfois négatif dans l'ancienne base
                         # (refusé par le nouveau modèle) ; ramené à 0.
                         quantiteTotal=max(row['QteTotalEntrer'] or 0, 0),
-                    ),
-                )
+                    )
+                    par_libelle[libelle] = produit
+                    nouveaux_produits.append(produit)
                 if (row['QteTotalEntrer'] or 0) < 0:
                     quantites_totales_negatives += 1
-                produit_par_codep[row['CODEP']] = produit
+                libelle_par_codep[row['CODEP']] = libelle
+            Produit.objects.bulk_create(nouveaux_produits, batch_size=1000)
+            # MySQL ne renvoie pas les n° créés par lot : on relit les produits
+            par_libelle = {p.libelle: p for p in Produit.all_objects.filter(entreprise=entreprise)}
+            produit_par_codep = {codep: par_libelle[lib] for codep, lib in libelle_par_codep.items()}
             if quantites_totales_negatives:
                 avertissements.append(
                     f"{quantites_totales_negatives} produit(s) avaient une quantité totale entrée "
@@ -360,15 +376,20 @@ class Command(BaseCommand):
                         f"#{row['CODEFOUR']} introuvable."
                     )
                     continue
-                livraison = Livraison.objects.create(
+                livraison_par_codeliv[row['CODELIV']] = Livraison(
                     entreprise=entreprise,
                     fournisseur=fournisseur,
                     date=row['DATELIVRAISON'],
                     montant=row['Montant'],
                     numeroFacture=_texte(row['NumFacture']),
                     typePayement='Espece',
+                    # Repère unique (entreprise, client_uid) : un même import ne
+                    # peut pas être enregistré deux fois.
+                    client_uid=f"apphar-liv:{row['CODELIV']}",
                 )
-                livraison_par_codeliv[row['CODELIV']] = livraison
+            Livraison.objects.bulk_create(livraison_par_codeliv.values(), batch_size=1000)
+            par_uid = {l.client_uid: l for l in Livraison.all_objects.filter(entreprise=entreprise, client_uid__startswith='apphar-liv:')}
+            livraison_par_codeliv = {code: par_uid[f"apphar-liv:{code}"] for code in livraison_par_codeliv}
 
             # -------------------------------------------------------- LivraisonProduit
             livraison_produits = []
@@ -403,7 +424,7 @@ class Command(BaseCommand):
                         f"#{row['CODEU']} introuvable."
                     )
                     continue
-                commande = Commande.objects.create(
+                commande_par_codev[row['CODEV']] = Commande(
                     entreprise=entreprise,
                     user=user,
                     client=client,
@@ -413,8 +434,13 @@ class Command(BaseCommand):
                     typeVente='detail' if row['TypeV'].strip().lower() == 'detail' else 'en gros',
                     typePayement=row['typePayement'].strip(),
                     montantAchat=row['MontantAchat'],
+                    # Repère unique (entreprise, client_uid) : un même import ne
+                    # peut pas être enregistré deux fois.
+                    client_uid=f"apphar:{row['CODEV']}",
                 )
-                commande_par_codev[row['CODEV']] = commande
+            Commande.objects.bulk_create(commande_par_codev.values(), batch_size=1000)
+            par_uid = {c.client_uid: c for c in Commande.all_objects.filter(entreprise=entreprise, client_uid__startswith='apphar:')}
+            commande_par_codev = {code: par_uid[f"apphar:{code}"] for code in commande_par_codev}
 
             # ------------------------------------------------------- CommandeProduit
             commande_produits = []

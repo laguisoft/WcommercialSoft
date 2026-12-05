@@ -2072,3 +2072,81 @@ class ProgressionImportsTests(TestCase):
         self.assertContains(page, 'id="wcsProgression"')
         self.assertContains(page, "data-progression data-telechargement")
         self.assertContains(self.client.get(reverse('sauvegarde')), "data-progression")
+
+
+class ImportApharSecuriteDoublonTests(ImportAncienneApplicationPageTests):
+    """Un import long ne doit jamais pouvoir être enregistré deux fois
+    (import relancé alors que le premier tournait encore sur le serveur)."""
+
+    def _essai_et_jeton(self):
+        essai = self._essai()
+        return essai.context['token']
+
+    def _import_reel(self, jeton):
+        return self.client.post(self.url, {'etape': '2', 'token': jeton, 'nom_fichier': 'apphar.sql',
+                                           'entreprise_id': self.cible.id}, follow=True)
+
+    def test_ventes_et_receptions_reperees_par_leur_numero_dorigine(self):
+        from .models import Commande
+        self._import_reel(self._essai_et_jeton())
+        self.assertEqual(list(Commande.all_objects.filter(entreprise=self.cible).values_list('client_uid', flat=True)), ["apphar:1"])
+
+    def test_import_deja_en_cours_refuse(self):
+        import os
+        jeton = self._essai_et_jeton()
+        open(os.path.join(self.dossier, f"wcs_verrou_import_{self.cible.pk}"), "w").close()
+        reponse = self._import_reel(jeton)
+        self.assertContains(reponse, "est déjà en cours")
+        self.assertFalse(Produit.all_objects.filter(entreprise=self.cible).exists())
+
+    def test_relance_apres_un_import_reussi(self):
+        from .models import Commande
+        jeton = self._essai_et_jeton()
+        self._import_reel(jeton)
+        reponse = self._import_reel(jeton)  # même formulaire renvoyé
+        self.assertContains(reponse, "a peut-être déjà été effectué")
+        self.assertEqual(Commande.all_objects.filter(entreprise=self.cible).count(), 1)
+
+    def test_second_import_du_meme_fichier_refuse(self):
+        from .models import Commande
+        self._import_reel(self._essai_et_jeton())
+        reponse = self._import_reel(self._essai_et_jeton())
+        self.assertContains(reponse, "a deja des ventes")
+        self.assertEqual(Commande.all_objects.filter(entreprise=self.cible).count(), 1)
+
+
+class SyncVenteRefusJournaliseTests(QuantiteMaxVenteTests):
+    def test_raison_du_refus_dans_le_journal(self):
+        with self.assertLogs('CommercialSoft.ventes', level='WARNING') as journal:
+            self._sync([{"produit_id": self.riz.id, "quantite": 11, "prix": 1}], "qmax-log")
+        self.assertIn("Riz (max 10, demandé 11)", "\n".join(journal.output))
+
+
+class DiagnosticImportApharTests(ImportLegacyApharTests):
+    def _diagnostic(self):
+        from io import StringIO
+        from django.core.management import call_command
+        sortie = StringIO()
+        call_command('diagnostic_import_apphar', self.chemin, entreprise="Boutique Legacy", stdout=sortie)
+        return sortie.getvalue()
+
+    def test_import_unique(self):
+        self._importer()
+        self.assertIn("Pas d'import en double", self._diagnostic())
+
+    def test_import_en_double_detecte(self):
+        from .models import Commande, CommandeProduit
+        self._importer()
+        # Simule l'ancienne situation : un second passage (avant les repères d'origine)
+        for commande in list(Commande.all_objects.filter(entreprise=self.entreprise)):
+            lignes = list(CommandeProduit.all_objects.filter(commande=commande))
+            commande.pk = None
+            commande.client_uid = None
+            commande.save()
+            for ligne in lignes:
+                ligne.pk = None
+                ligne.commande = commande
+                ligne.save()
+        sortie = self._diagnostic()
+        self.assertIn("import en double probable", sortie)
+        self.assertIn("deux fois", sortie)

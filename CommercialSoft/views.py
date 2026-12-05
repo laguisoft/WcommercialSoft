@@ -1,3 +1,4 @@
+import logging
 import traceback
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
@@ -29,6 +30,7 @@ User = get_user_model()
 # interactive), donc on plafonne le nombre de lignes sérialisées pour éviter
 # qu'une entreprise avec un historique très volumineux (ou une recherche sans
 # filtre de date) ne fasse exploser le temps de réponse / la taille de la page.
+logger_ventes = logging.getLogger('CommercialSoft.ventes')
 MAX_RESULTATS_RECHERCHE = 2000
 
 
@@ -5908,6 +5910,32 @@ def _executer_import_apphar(chemin, entreprise, dry_run, renommages, partages, j
     return resultat
 
 
+def _prendre_verrou_import(entreprise, duree_max=3 * 3600):
+    """Empêche deux imports simultanés vers la même entreprise (par exemple
+    un import relancé alors que le premier tourne encore sur le serveur).
+    Renvoie (chemin_du_verrou, None) si pris, sinon (None, heure de début)."""
+    import os
+    import time
+    from django.conf import settings
+    os.makedirs(settings.IMPORT_TEMP_DIR, exist_ok=True)
+    chemin = os.path.join(settings.IMPORT_TEMP_DIR, f"wcs_verrou_import_{entreprise.pk}")
+    try:
+        if time.time() - os.path.getmtime(chemin) > duree_max:
+            os.remove(chemin)  # verrou abandonné (serveur redémarré pendant un import)
+    except OSError:
+        pass
+    try:
+        fd = os.open(chemin, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(fd)
+        return chemin, None
+    except FileExistsError:
+        try:
+            debut = timezone.localtime(timezone.datetime.fromtimestamp(os.path.getmtime(chemin), tz=timezone.get_current_timezone()))
+            return None, debut.strftime('%H:%M')
+        except OSError:
+            return None, '?'
+
+
 def _options_import_apphar(request):
     renommages = [
         ligne.strip() for ligne in (request.POST.get('renommages') or '').splitlines()
@@ -5946,11 +5974,27 @@ def import_ancienne_application_view(request):
     if request.POST.get('etape') == '2':
         chemin = _chemin_temp_import(request.POST.get('token'), 'wcs_apphar_', '.sql')
         if chemin is None or not os.path.exists(chemin):
-            messages.error(request, "Session d'import expirée ou invalide, veuillez recommencer.")
+            messages.error(
+                request,
+                "Fichier d'import introuvable : cet import a peut-être déjà été effectué, ou la session a expiré. "
+                f"Vérifiez les données de « {entreprise.nom} » avant de recommencer.",
+            )
             return redirect('importAncienneApplication')
-        succes, rapport = _executer_import_apphar(chemin, entreprise, False, renommages, partages, request.POST.get('progression'))
+        verrou, debut = _prendre_verrou_import(entreprise)
+        if verrou is None:
+            messages.error(
+                request,
+                f"Un import vers « {entreprise.nom} » est déjà en cours (démarré à {debut}). "
+                "Attendez qu'il se termine : ne relancez pas l'import.",
+            )
+            return redirect('importAncienneApplication')
+        try:
+            succes, rapport = _executer_import_apphar(chemin, entreprise, False, renommages, partages, request.POST.get('progression'))
+        finally:
+            os.remove(verrou)
         if succes:
-            os.remove(chemin)
+            if os.path.exists(chemin):
+                os.remove(chemin)
             contexte.update({'rapport': rapport, 'termine': True})
         else:
             contexte.update({'erreur': rapport, 'token': request.POST.get('token'), 'nom_fichier': request.POST.get('nom_fichier')})
@@ -6302,6 +6346,14 @@ def _borne_fin_journee(date_str):
     return (_parse_date_vente(date_str) + timedelta(days=1)).isoformat()
 
 
+def _refus_sync_vente(request, id_local, raison):
+    """Refus d'une vente synchronisée : la raison est écrite dans le journal
+    du serveur (sinon seul « Bad Request » y apparaît)."""
+    logger_ventes.warning("Vente %s refusée (%s, %s) : %s", id_local or '?', request.user,
+                          getattr(getattr(request, 'entreprise', None), 'nom', '?'), raison)
+    return JsonResponse({"success": False, "message": raison}, status=400)
+
+
 def sync_ventes(request):
     if request.method != "POST":
         return JsonResponse({"success": False, "error": "Méthode non autorisée"}, status=405)
@@ -6312,7 +6364,7 @@ def sync_ventes(request):
         if isinstance(vente, str):
             vente = json.loads(vente)
         if not vente or not isinstance(vente, dict):
-            return JsonResponse({"success": False, "message": "données invalides"}, status=400)
+            return _refus_sync_vente(request, None, "données invalides")
 
         user_id = int(vente.get("user")) if vente.get("user") else request.user.id
         id_local = vente.get("id_local")
@@ -6327,7 +6379,7 @@ def sync_ventes(request):
         # a un utilisateur d'une autre entreprise cliente du Saas.
         vendeur = utilisateur_de_entreprise(request, user_id)
         if vendeur is None:
-            return JsonResponse({"success": False, "message": "Utilisateur introuvable pour cette entreprise."}, status=400)
+            return _refus_sync_vente(request, id_local, "Utilisateur introuvable pour cette entreprise.")
 
         if id_local and Commande.objects.filter(client_uid=id_local).exists():
             # Deja synchronisee (rejeu apres coupure reseau juste apres un
@@ -6339,7 +6391,7 @@ def sync_ventes(request):
             (item.get("produit_id"), item.get("quantite")) for item in vente.get("lignes", [])
         )
         if depassements:
-            return JsonResponse({"success": False, "message": message_quantite_max(depassements)}, status=400)
+            return _refus_sync_vente(request, id_local, message_quantite_max(depassements))
 
         client_special = _get_or_create_client_special(
             vente.get("clientSpecialNom"),
@@ -6425,6 +6477,7 @@ def sync_ventes(request):
 
     except Exception as e:
         import traceback
+        logger_ventes.warning("Synchronisation de vente en échec (%s) :\n%s", request.user, traceback.format_exc())
         return JsonResponse({"success": False, "error": str(e), "traceback": traceback.format_exc()}, status=400)
 
 
