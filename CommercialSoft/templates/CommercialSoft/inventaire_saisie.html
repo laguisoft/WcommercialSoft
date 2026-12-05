@@ -316,14 +316,37 @@
     }
     this.value = v;
   });
-  document.getElementById("btnAjouterI").addEventListener("click", ajouter);
+  document.getElementById("btnAjouterI").addEventListener("click", () => ajouter());
 
-  function ajouter() {
+  // Mois de péremption déjà passé (un produit reste valable jusqu'à la fin de son mois)
+  function peremptionDepassee(mmaa) {
+    const maintenant = new Date();
+    return rangMMAA(mmaa) < (maintenant.getFullYear() % 100) * 100 + maintenant.getMonth() + 1;
+  }
+
+  function ajouter(malgrePeremption = false) {
+    // Entrée pendant que la fenêtre d'avertissement est ouverte : c'est elle qui décide
+    if (!malgrePeremption && window.Swal && Swal.isVisible()) return;
     if (!choisi) { toastr.error("Sélectionnez un produit !"); recherche.focus(); return; }
     const q = parseInt(quantite.value, 10);
     if (isNaN(q) || q < 0) { toastr.warning("La quantité doit être 0 ou plus."); return; }
     const per = peremption.disabled ? "" : peremption.value.trim();
     if (per && !FORMAT_MMAA.test(per)) { toastr.warning("La date de péremption doit être au format MM/AA (ou laissée vide)."); peremption.focus(); return; }
+    if (per && !malgrePeremption && peremptionDepassee(per)) {
+      Swal.fire({
+        icon: "warning",
+        title: "Date de péremption dépassée",
+        html: `<b>${echapper(choisi.libelle)}</b> : la date de péremption <b>${per}</b> est déjà passée.<br>Voulez-vous quand même l'ajouter ?`,
+        showCancelButton: true,
+        confirmButtonText: "Ajouter quand même",
+        cancelButtonText: "Corriger la date",
+        focusCancel: true,
+      }).then((r) => {
+        if (r.value || r.isConfirmed) ajouter(true);
+        else { peremption.focus(); peremption.select(); }
+      });
+      return;
+    }
     const exist = feuille.find((l) => l.produit_id === choisi.id);
     if (exist) {
       exist.quantite += q;
