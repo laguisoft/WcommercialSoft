@@ -1503,7 +1503,7 @@ class QuantiteMaxVenteTests(TestCase):
 
 
 class TableauDeBordClientsAvecDetteTests(TestCase):
-    """« Clients avec dette » de l'accueil : nombre de clients dont le solde
+    """« Dette clients » de l'accueil : nombre de clients dont le solde
     (prêts − paiements − annulations) est strictement positif."""
 
     def setUp(self):
@@ -1536,7 +1536,7 @@ class TableauDeBordClientsAvecDetteTests(TestCase):
     def test_compte_les_clients_qui_doivent_encore(self):
         response = self.client.get(reverse('commerce_dashboard'))
         self.assertEqual(response.context['total_dettes'], 1)
-        self.assertContains(response, "Clients avec dette")
+        self.assertContains(response, "Dette clients")
 
 
 class MouvementsProduitTests(TestCase):
