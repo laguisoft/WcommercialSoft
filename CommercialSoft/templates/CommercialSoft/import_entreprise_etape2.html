@@ -57,7 +57,7 @@
             <h5>Comptes utilisateurs à rattacher</h5>
             <p>Pour chaque utilisateur historique, choisissez de le lier à un compte existant de "{{ entreprise.nom }}" ou d'en créer un nouveau.</p>
 
-            <form method="post">
+            <form method="post" data-progression>
               {% csrf_token %}
               <input type="hidden" name="etape" value="2">
               <input type="hidden" name="token" value="{{ token }}">

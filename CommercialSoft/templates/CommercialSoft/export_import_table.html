@@ -45,7 +45,7 @@
               {% endif %}
 
               {% if not termine %}
-                <form method="post">
+                <form method="post" data-progression>
                   {% csrf_token %}
                   <input type="hidden" name="token" value="{{ token }}">
                   <div class="form-group">
@@ -76,7 +76,7 @@
 
           <div class="card card-primary">
             <div class="card-header"><h3 class="card-title">Exporter une table de {{ entreprise.nom }}</h3></div>
-            <form method="post">
+            <form method="post" data-progression data-telechargement>
               {% csrf_token %}
               <div class="card-body">
                 <div class="form-group mb-0">
@@ -95,7 +95,7 @@
 
           <div class="card card-warning">
             <div class="card-header"><h3 class="card-title">Importer une table dans {{ entreprise.nom }}</h3></div>
-            <form method="post" enctype="multipart/form-data">
+            <form method="post" enctype="multipart/form-data" data-progression>
               {% csrf_token %}
               <div class="card-body">
                 <p>

@@ -201,14 +201,21 @@ def _resoudre_utilisateurs(paquet, entreprise, mapping_utilisateurs):
 
 @transaction.atomic
 @_force_entreprise_courante
-def executer(paquet, entreprise, mapping_utilisateurs, importe_par):
+def executer(paquet, entreprise, mapping_utilisateurs, importe_par, progression=None):
     """Realise l'import complet, dans une seule transaction : soit tout est
     ecrit, soit rien ne l'est en cas d'erreur."""
+    from .progression import ListeSuivie
     empreinte = paquet.get('empreinte_sha256', '')
     if deja_importe(entreprise, empreinte):
         raise ValueError("Cet export a deja ete importe pour cette entreprise.")
 
     groupes = _objets_par_modele(paquet)
+    if progression is not None:
+        # Chaque table parcourue publie son avancement (libellé = nom du modèle)
+        groupes = {
+            cle: ListeSuivie(objets, progression, cle.split('.', 1)[-1].capitalize())
+            for cle, objets in groupes.items()
+        }
     rapport = {'crees': {}, 'reutilises': {}, 'ignores': {}}
 
     def compte(cle, dico):

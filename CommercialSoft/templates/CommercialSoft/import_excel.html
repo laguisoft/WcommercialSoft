@@ -16,10 +16,11 @@
         {% endfor %}
     {% endif %}
 
-    <form method="post" enctype="multipart/form-data">
+    <form method="post" enctype="multipart/form-data" data-progression>
         {% csrf_token %}
         {{ form.as_p }}
         <button type="submit">Importer</button>
     </form>
+    {% include "CommercialSoft/partials/progression.html" %}
 </body>
 </html>

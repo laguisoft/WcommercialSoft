@@ -109,7 +109,7 @@ def _valeur_export(objet, champ):
     return valeur
 
 
-def exporter(cle, entreprise, flux):
+def exporter(cle, entreprise, flux, progression=None):
     """Écrit la table `cle` de `entreprise` dans `flux` (classeur .xlsx)."""
     from openpyxl import Workbook
     libelle, modele = TABLES_PAR_CLE[cle]
@@ -119,8 +119,12 @@ def exporter(cle, entreprise, flux):
     feuille.title = "donnees"
     feuille.append(['id'] + [c.name for c in champs])
     objets = modele.all_objects.filter(entreprise=entreprise).order_by('pk')
-    for objet in objets.select_related(*[c.name for c in champs if c.is_relation]):
+    if progression:
+        progression.etape(f"Export : {libelle}", objets.count())
+    for i, objet in enumerate(objets.select_related(*[c.name for c in champs if c.is_relation]).iterator(), start=1):
         feuille.append([objet.pk] + [_valeur_export(objet, c) for c in champs])
+        if progression:
+            progression.avancer(i)
     info = classeur.create_sheet("info")
     for ligne in (
         ('format', FORMAT), ('version', VERSION), ('table', cle), ('libelle', libelle),
@@ -165,7 +169,7 @@ def _convertir(champ, valeur):
     return champ.to_python(valeur)
 
 
-def importer(chemin, entreprise, utilisateur_remplacement, simuler=True):
+def importer(chemin, entreprise, utilisateur_remplacement, simuler=True, progression=None):
     """Importe le fichier dans `entreprise`. Renvoie un rapport
     {'table', 'libelle', 'source', 'crees', 'mis_a_jour', 'erreurs', 'avertissements'}.
     Avec simuler=True ou s'il y a des erreurs, rien n'est enregistré."""
@@ -235,7 +239,11 @@ def importer(chemin, entreprise, utilisateur_remplacement, simuler=True):
         return lie
 
     with transaction.atomic():
+        if progression:
+            progression.etape(f"{'Vérification' if simuler else 'Import'} : {libelle}", len(lignes))
         for numero, ligne in enumerate(lignes, start=2):  # n° de ligne Excel
+            if progression:
+                progression.avancer(numero - 1)
             donnees = dict(zip(colonnes, ligne))
             try:
                 valeurs = {}

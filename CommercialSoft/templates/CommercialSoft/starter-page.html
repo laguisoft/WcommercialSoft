@@ -367,6 +367,8 @@
     window.USER_ID = "{{ request.user.id|default:0 }}";
   </script>
 
+  {% include "CommercialSoft/partials/progression.html" %}
+
   {% block js %}
   {% endblock %}
 

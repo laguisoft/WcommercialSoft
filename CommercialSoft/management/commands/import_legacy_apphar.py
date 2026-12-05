@@ -40,7 +40,18 @@ from CommercialSoft.models import (
 )
 from tenants.models import Entreprise
 
+from CommercialSoft.progression import ListeSuivie, Progression
+
 from ._mysqldump_parser import iter_insert_rows
+
+LIBELLES_TABLES = {
+    'utilisateur': "Utilisateurs", 'societe': "Sociétés", 'client': "Clients", 'vente': "Ventes",
+    'fournisseur': "Fournisseurs", 'typemed': "Catégories", 'produit': "Produits",
+    'livraison': "Réceptions", 'livrer': "Lignes de réception", 'consommer': "Lignes de vente",
+    'pret': "Prêts clients", 'verssementsortie': "Versements clients", 'dette': "Dettes fournisseurs",
+    'payement': "Paiements fournisseurs", 'retour': "Retours", 'depense': "Dépenses",
+    'autrepret': "Autres prêts",
+}
 
 ROLE_VERS_GROUPE = {
     'Super_Administrateur': 'Administrateur',
@@ -116,6 +127,10 @@ class Command(BaseCommand):
             ),
         )
         parser.add_argument(
+            '--progression', default=None,
+            help="Jeton de suivi d'avancement (utilisé par la page d'import de l'application).",
+        )
+        parser.add_argument(
             '--categorie-depense', default='Divers',
             help="Nom de la categorie de depense a utiliser pour les depenses importees (defaut: 'Divers').",
         )
@@ -144,6 +159,8 @@ class Command(BaseCommand):
             renommages[ancien.strip()] = nouveau.strip()
         logins_partages = {l.strip() for l in options['partage_utilisateur']}
 
+        progression = Progression(options.get('progression'))
+        progression.etape("Lecture du fichier")
         with open(options['dump_path'], 'rb') as fichier:
             brut = fichier.read()
         try:
@@ -154,7 +171,7 @@ class Command(BaseCommand):
             sql = brut.decode('latin-1')
 
         def lignes(table):
-            return list(iter_insert_rows(sql, table))
+            return ListeSuivie(iter_insert_rows(sql, table), progression, LIBELLES_TABLES.get(table, table))
 
         dry_run = options['dry_run']
         comptes_crees = []

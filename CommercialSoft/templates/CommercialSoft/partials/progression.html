@@ -1,0 +1,118 @@
+{% comment %}
+Fenêtre de progression des imports / exports longs. S'active sur tout
+formulaire marqué data-progression (ajouter data-telechargement quand la
+réponse est un fichier à télécharger). Sans dépendance (pas de jQuery).
+{% endcomment %}
+<style>
+  #wcsProgression { position: fixed; inset: 0; z-index: 2000; display: none; align-items: center; justify-content: center;
+                    background: rgba(0, 0, 0, .45); font-family: inherit; }
+  #wcsProgression .wcs-boite { background: #fff; color: #333; border-radius: 8px; width: min(440px, calc(100% - 32px));
+                               padding: 20px 22px; box-shadow: 0 6px 30px rgba(0, 0, 0, .3); }
+  #wcsProgression h5 { margin: 0 0 10px; font-size: 1.1rem; }
+  #wcsProgression .wcs-barre { height: 14px; background: #e9ecef; border-radius: 7px; overflow: hidden; margin: 10px 0 6px; }
+  #wcsProgression .wcs-plein { height: 100%; width: 0; background: #007bff; transition: width .3s; }
+  #wcsProgression .wcs-indetermine .wcs-plein { width: 35% !important; animation: wcsVaEtVient 1.2s ease-in-out infinite alternate; }
+  @keyframes wcsVaEtVient { from { margin-left: 0; } to { margin-left: 65%; } }
+  #wcsProgression .wcs-ligne { display: flex; justify-content: space-between; font-size: .9rem; color: #555; }
+  #wcsProgression .wcs-alerte { margin-top: 12px; font-size: .85rem; color: #856404; background: #fff3cd; border-radius: 5px; padding: 8px 10px; }
+</style>
+<div id="wcsProgression" role="dialog" aria-modal="true" aria-labelledby="wcsProgressionTitre">
+  <div class="wcs-boite">
+    <h5 id="wcsProgressionTitre">Traitement en cours…</h5>
+    <div id="wcsEtape">Démarrage…</div>
+    <div class="wcs-barre wcs-indetermine" id="wcsBarre"><div class="wcs-plein" id="wcsPlein"></div></div>
+    <div class="wcs-ligne"><span id="wcsCompteur"></span><span>Temps écoulé : <strong id="wcsChrono">0:00</strong></span></div>
+    <div class="wcs-alerte">
+      Ne fermez pas cette page et n'arrêtez pas le chargement : le traitement continue sur le serveur
+      tant que le résultat ne s'est pas affiché.
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  const urlEtat = "{% url 'progressionTache' '00000000000000000000000000000000' %}";
+  const fenetre = document.getElementById("wcsProgression");
+  if (!fenetre) return;
+  const $ = (id) => document.getElementById(id);
+  const nombre = (n) => Number(n || 0).toLocaleString("fr-FR");
+  let chrono = null, sondage = null, debut = 0;
+
+  function avertirFermeture(e) { e.preventDefault(); e.returnValue = ""; return ""; }
+
+  function jetonAleatoire() {
+    const octets = new Uint8Array(16);
+    (window.crypto || window.msCrypto).getRandomValues(octets);
+    return Array.from(octets, (o) => o.toString(16).padStart(2, "0")).join("");
+  }
+
+  function afficherEtat(etat) {
+    if (!etat || etat.etat === "inconnu") return;
+    if (etat.etape) $("wcsEtape").textContent = etat.etape;
+    const total = Number(etat.total || 0), fait = Number(etat.fait || 0);
+    if (total > 0) {
+      $("wcsBarre").classList.remove("wcs-indetermine");
+      $("wcsPlein").style.width = Math.min(100, Math.round(fait * 100 / total)) + "%";
+      $("wcsCompteur").textContent = nombre(fait) + " / " + nombre(total);
+    } else {
+      $("wcsBarre").classList.add("wcs-indetermine");
+      $("wcsCompteur").textContent = "";
+    }
+  }
+
+  function fermer() {
+    clearInterval(chrono); clearInterval(sondage);
+    window.removeEventListener("beforeunload", avertirFermeture);
+    fenetre.style.display = "none";
+    document.querySelectorAll("form[data-progression] [type=submit]").forEach((b) => { b.disabled = false; });
+    document.querySelectorAll("form[data-progression]").forEach((f) => { delete f.dataset.envoye; });
+  }
+
+  document.addEventListener("submit", function (e) {
+    const formulaire = e.target;
+    if (!formulaire.matches || !formulaire.matches("form[data-progression]") || e.defaultPrevented) return;
+    if (formulaire.dataset.envoye === "1") { e.preventDefault(); return; }  // pas de double envoi
+    formulaire.dataset.envoye = "1";
+
+    const jeton = jetonAleatoire();
+    let champ = formulaire.querySelector("input[name=progression]");
+    if (!champ) {
+      champ = document.createElement("input");
+      champ.type = "hidden"; champ.name = "progression";
+      formulaire.appendChild(champ);
+    }
+    champ.value = jeton;
+
+    $("wcsEtape").textContent = "Démarrage…";
+    $("wcsCompteur").textContent = "";
+    $("wcsBarre").classList.add("wcs-indetermine");
+    fenetre.style.display = "flex";
+    debut = Date.now();
+    chrono = setInterval(function () {
+      const s = Math.floor((Date.now() - debut) / 1000);
+      $("wcsChrono").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+    }, 1000);
+
+    // Après l'envoi (les boutons désactivés avant ne seraient pas transmis)
+    setTimeout(function () {
+      formulaire.querySelectorAll("[type=submit]").forEach((b) => { b.disabled = true; });
+      window.addEventListener("beforeunload", avertirFermeture);
+    }, 1000);
+
+    const telechargement = formulaire.hasAttribute("data-telechargement");
+    sondage = setInterval(function () {
+      fetch(urlEtat.replace("00000000000000000000000000000000", jeton), { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then(function (etat) {
+          afficherEtat(etat);
+          if (telechargement && etat && (etat.etat === "termine" || etat.etat === "erreur")) {
+            setTimeout(fermer, 1500);  // le fichier arrive : la page ne change pas
+          }
+        })
+        .catch(function () {});
+    }, 1500);
+  });
+
+  // Retour arrière vers une page restée en cache : ne pas laisser la fenêtre ouverte
+  window.addEventListener("pageshow", function (e) { if (e.persisted) fermer(); });
+})();
+</script>
