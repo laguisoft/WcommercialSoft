@@ -155,7 +155,7 @@
             </div>
             <div class="modal-body">
                 <!-- Contenu du formulaire ou autre -->
-                <form role="form" action="{% url 'commerce_detailReception' pk=livraison.pk %}" method="post">
+                <form role="form" action="{% url 'commerce_detailReception' pk=livraison.pk %}" method="post" id="formAjoutDetail">
             
                     {% csrf_token %}
                     <div class="card-body">
@@ -229,6 +229,30 @@
     <script src="{% static 'autre/plugins/bs-custom-file-input/bs-custom-file-input.min.js' %}"></script>
     <!-- AdminLTE App -->
     <script src="{% static 'autre/plugins/sweetalert2/sweetalert2.min.js' %}"></script>
+    <script>
+      // Avertit si la date de péremption (MM/AA) est déjà passée, avant d'enregistrer
+      (function () {
+        const form = document.getElementById("formAjoutDetail");
+        const champ = document.getElementById("peremption");
+        if (!form || !champ) return;
+        form.addEventListener("submit", function (e) {
+          if (form.dataset.malgrePeremption === "1") return;
+          const m = /^(\d{2})\/(\d{2})$/.exec(champ.value.trim());
+          if (!m) return;
+          const maintenant = new Date();
+          if ((2000 + parseInt(m[2], 10)) * 12 + parseInt(m[1], 10) >= maintenant.getFullYear() * 12 + maintenant.getMonth() + 1) return;
+          e.preventDefault();
+          Swal.fire({
+            icon: "warning", title: "Date de péremption dépassée",
+            html: "La date de péremption <b>" + champ.value.trim() + "</b> est déjà passée.<br>Voulez-vous quand même enregistrer ce produit ?",
+            showCancelButton: true, confirmButtonText: "Enregistrer quand même", cancelButtonText: "Corriger la date", focusCancel: true,
+          }).then(function (r) {
+            if (r.value || r.isConfirmed) { form.dataset.malgrePeremption = "1"; form.requestSubmit ? form.requestSubmit() : form.submit(); }
+            else { champ.focus(); champ.select(); }
+          });
+        });
+      })();
+    </script>
     <script src="{% static 'autre/dist/js/adminlte.min.js' %}"></script>
     <!-- AdminLTE for demo purposes -->
     <script src="{% static 'autre/plugins/toastr/toastr.min.js' %}"></script>
