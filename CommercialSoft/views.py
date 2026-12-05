@@ -6349,7 +6349,7 @@ def _borne_fin_journee(date_str):
 def _refus_sync_vente(request, id_local, raison):
     """Refus d'une vente synchronisée : la raison est écrite dans le journal
     du serveur (sinon seul « Bad Request » y apparaît)."""
-    logger_ventes.warning("Vente %s refusée (%s, %s) : %s", id_local or '?', request.user,
+    logger_ventes.warning("Vente %s refusée (%s, %s) : %s", id_local or '?', request.user.username,
                           getattr(getattr(request, 'entreprise', None), 'nom', '?'), raison)
     return JsonResponse({"success": False, "message": raison}, status=400)
 
@@ -6369,8 +6369,22 @@ def sync_ventes(request):
         user_id = int(vente.get("user")) if vente.get("user") else request.user.id
         id_local = vente.get("id_local")
         client_id = vente.get("client")
+
+        # Vente faite (hors-ligne) pour une autre entreprise que celle de la
+        # session : on ne la refuse pas, elle reste en attente sur le poste.
+        entreprise_vente = vente.get("entreprise")
+        if entreprise_vente and request.entreprise and str(entreprise_vente) != str(request.entreprise.pk):
+            logger_ventes.warning("Vente %s mise en attente (%s) : faite pour l'entreprise n° %s, session sur %s",
+                                  id_local or '?', request.user.username, entreprise_vente, request.entreprise.nom)
+            return JsonResponse({"success": False, "attente": True, "message": (
+                "Cette vente a été faite pour une autre entreprise que celle ouverte actuellement. "
+                "Elle sera envoyée quand vous serez connecté sur cette entreprise."
+            )}, status=409)
+
         if vente.get("typePayement") == "Pret":
-            client =Client.objects.get(id=int(client_id))
+            client = Client.objects.filter(id=int(client_id)).first() if client_id else None
+            if client is None:
+                return _refus_sync_vente(request, id_local, "Client du prêt introuvable dans cette entreprise.")
         else:
             client = None
 
@@ -6386,6 +6400,20 @@ def sync_ventes(request):
             # premier succes cote serveur) : on repond succes pour que le
             # client la retire de la file, sans la recreer en double.
             return JsonResponse({"success": True, "message": "Vente déjà synchronisée"})
+
+        # Produits inconnus dans cette entreprise (supprimés depuis, ou liste
+        # de produits d'une autre entreprise restée en mémoire sur le poste) :
+        # refus clair au lieu d'une erreur, la vente n'est pas enregistrée.
+        lignes_vente = [l for l in vente.get("lignes", []) if isinstance(l, dict)]
+        ids_produits = {int(l["produit_id"]) for l in lignes_vente if str(l.get("produit_id", "")).isdigit()}
+        connus = set(Produit.objects.filter(id__in=ids_produits).values_list('id', flat=True))
+        inconnus = [l for l in lignes_vente if not str(l.get("produit_id", "")).isdigit() or int(l["produit_id"]) not in connus]
+        if inconnus:
+            noms = ", ".join(f"{l.get('nom') or 'produit'} (n° {l.get('produit_id')})" for l in inconnus)
+            return _refus_sync_vente(request, id_local, (
+                f"Produit(s) introuvable(s) dans « {getattr(request.entreprise, 'nom', '')} » : {noms}. "
+                "Le produit a peut-être été supprimé : la vente n'a pas été enregistrée."
+            ))
 
         depassements = depassements_quantite_max(
             (item.get("produit_id"), item.get("quantite")) for item in vente.get("lignes", [])
@@ -6477,7 +6505,7 @@ def sync_ventes(request):
 
     except Exception as e:
         import traceback
-        logger_ventes.warning("Synchronisation de vente en échec (%s) :\n%s", request.user, traceback.format_exc())
+        logger_ventes.warning("Synchronisation de vente en échec (%s) :\n%s", request.user.username, traceback.format_exc())
         return JsonResponse({"success": False, "error": str(e), "traceback": traceback.format_exc()}, status=400)
 
 

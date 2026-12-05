@@ -94,6 +94,7 @@ async function syncVentesOffline() {
 
     for (const vente of ventesAEnvoyer) {
       let out;
+      let statut = 0;
       try {
         const resp = await _fetchAvecTimeout("/commerce/api/sync/ventes/", {
           method: "POST",
@@ -101,6 +102,7 @@ async function syncVentesOffline() {
           credentials: "same-origin",
           body: JSON.stringify(vente),
         });
+        statut = resp.status;
         out = await resp.json();
       } catch (err) {
         // Panne reseau, ou reponse non-JSON (ex: session expiree -> page de
@@ -131,11 +133,20 @@ async function syncVentesOffline() {
             etat.style.color = "lime";
           }
         }
+      } else if (statut === 400 && out.message && !out.attente) {
+        // Refus définitif du serveur (produit introuvable, quantité max
+        // dépassée...) : renvoyer la même vente toutes les 10 s ne servirait
+        // à rien. Elle sort de la file d'envoi et est gardée dans les
+        // « ventes refusées », avec la raison, pour être corrigée puis
+        // renvoyée ou supprimée par l'utilisateur.
+        console.warn("⚠️ Vente refusée :", out.message);
+        const rejetees = (await localforage.getItem("ventes_rejetees")) || [];
+        rejetees.push({ vente, raison: out.message, le: new Date().toISOString() });
+        await localforage.setItem("ventes_rejetees", rejetees);
+        await localforage.setItem("ventes", _retirerDeFile((await localforage.getItem("ventes")) || [], vente));
       } else {
-        // Vente rejetee par le serveur (donnees invalides, produit
-        // supprime depuis...) : on l'affiche pour que ce ne soit pas juste
-        // "bloque" sans explication a l'ecran, et on passe a la suivante
-        // plutot que de reessayer en boucle la meme vente indefiniment.
+        // Erreur passagère ou vente d'une autre entreprise : la vente reste
+        // dans la file et sera renvoyée plus tard.
         console.warn("⚠️ Erreur sync vente:", out.error || out.message);
         if (etat) {
           etat.innerHTML = `⚠️ Vente non synchronisée : ${out.message || out.error || "erreur inconnue"}`;
@@ -149,6 +160,82 @@ async function syncVentesOffline() {
     if (!restantesFin.length) await localforage.removeItem("ventes");
   } finally {
     _syncVentesEnCours = false;
+    _afficherCompteurRejetees();
+  }
+}
+
+// ---- Ventes refusées par le serveur : visibles, à renvoyer ou supprimer ----
+async function _afficherCompteurRejetees() {
+  const etat = document.getElementById("etatSynchro");
+  if (!etat || typeof localforage === "undefined") return;
+  const rejetees = (await localforage.getItem("ventes_rejetees")) || [];
+  let lien = document.getElementById("ventesRejetees");
+  if (!rejetees.length) { if (lien) lien.remove(); return; }
+  if (!lien) {
+    lien = document.createElement("a");
+    lien.id = "ventesRejetees";
+    lien.href = "#";
+    lien.style.cssText = "margin-left:12px;color:#dc3545;font-weight:bold;";
+    lien.addEventListener("click", (e) => { e.preventDefault(); voirVentesRejetees(); });
+    etat.insertAdjacentElement("afterend", lien);
+  }
+  lien.textContent = `⚠️ ${rejetees.length} vente(s) refusée(s) — voir`;
+}
+
+let _actionVenteRejetee = null;
+document.addEventListener("click", (e) => {
+  const bouton = e.target.closest && e.target.closest(".swal2-container button[data-action]");
+  if (bouton && _actionVenteRejetee) _actionVenteRejetee(bouton.dataset.action, Number(bouton.dataset.index));
+});
+
+function _echapper(texte) {
+  const div = document.createElement("div");
+  div.textContent = texte == null ? "" : String(texte);
+  return div.innerHTML;
+}
+
+async function voirVentesRejetees() {
+  const rejetees = (await localforage.getItem("ventes_rejetees")) || [];
+  if (!rejetees.length) return;
+  const lignes = rejetees.map((r, i) => {
+    const v = r.vente || {};
+    const produits = (v.lignes || []).map((l) => `${_echapper(l.nom)} × ${_echapper(l.quantite)}`).join(", ");
+    return `<div style="text-align:left;border-bottom:1px solid #ddd;padding:8px 0;">
+      <div><strong>Vente du ${_echapper(v.date || "")}</strong> — ${_echapper(Number(v.montant || 0).toLocaleString("fr-FR"))} GNF</div>
+      <div style="font-size:.9em;color:#555;">${produits}</div>
+      <div style="font-size:.9em;color:#dc3545;">${_echapper(r.raison)}</div>
+      <button type="button" class="btn btn-sm btn-primary mt-1" data-action="renvoyer" data-index="${i}">Renvoyer</button>
+      <button type="button" class="btn btn-sm btn-outline-danger mt-1" data-action="supprimer" data-index="${i}">Supprimer</button>
+    </div>`;
+  }).join("");
+  const html = `<p style="text-align:left;">Ces ventes ont été refusées par le serveur et <strong>ne sont pas enregistrées</strong>.
+    Corrigez la cause (par exemple un produit supprimé), puis renvoyez-les, ou supprimez-les.</p>${lignes}`;
+
+  async function agir(action, index) {
+    const liste = (await localforage.getItem("ventes_rejetees")) || [];
+    const element = liste[index];
+    if (!element) return;
+    if (action === "supprimer" && !window.confirm("Supprimer cette vente ? Elle ne sera jamais enregistrée.")) return;
+    liste.splice(index, 1);
+    await localforage.setItem("ventes_rejetees", liste);
+    if (action === "renvoyer") {
+      const file = (await localforage.getItem("ventes")) || [];
+      file.push(element.vente);
+      await localforage.setItem("ventes", file);
+      syncVentesOffline();
+    }
+    _afficherCompteurRejetees();
+    if (window.Swal) window.Swal.close();
+  }
+
+  if (window.Swal) {
+    // Clics captés au niveau du document : indépendant de la version de
+    // SweetAlert (didOpen n'existe pas dans la v9 livrée avec AdminLTE).
+    _actionVenteRejetee = agir;
+    window.Swal.fire({ title: "Ventes refusées", html, width: 600, showConfirmButton: true, confirmButtonText: "Fermer" });
+  } else {
+    const texte = rejetees.map((r, i) => `${i + 1}. ${r.vente && r.vente.date} : ${r.raison}`).join("\n");
+    window.alert("Ventes refusées (non enregistrées) :\n" + texte);
   }
 }
 
@@ -245,4 +332,4 @@ navigator.serviceWorker?.addEventListener("message", (event) => {
 // hors-ligne entre deux tentatives).
 setInterval(synchroniserToutHorsLigne, 10000);
 
-window.offlineSync = { syncVentesOffline, syncLivraisonsOffline };
+window.offlineSync = { syncVentesOffline, syncLivraisonsOffline, voirVentesRejetees };
