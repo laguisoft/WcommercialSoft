@@ -2350,3 +2350,17 @@ class InventaireComptageTests(TestCase):
         r = self.client.get(reverse("inventaireFeuillePdf", args=[inv.id]))
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r["Content-Type"], "application/pdf")
+
+    def test_api_repond_en_json_si_session_expiree(self):
+        inv = self._creer()
+        self.client.logout()
+        r = self._feuille(inv, [(self.riz, 1)], "sans-session")
+        self.assertEqual(r.status_code, 401)
+        self.assertIn("reconnectez", r.json()["error"])
+
+    def test_page_de_saisie_synchronise_sans_offline_core(self):
+        self._creer()
+        html = self.client.get(reverse("inventaireSaisie")).content.decode()
+        self.assertIn("synchroInventaire", html)
+        self.assertIn(reverse("api_sync_inventaire"), html)
+        self.assertNotIn('src="/static/js/offline-core.js', html)

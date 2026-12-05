@@ -11,6 +11,7 @@
    l'inventaire.
 """
 import json
+import logging
 from collections import defaultdict
 from decimal import Decimal
 
@@ -27,6 +28,8 @@ from django.views.decorators.http import require_GET, require_POST
 from .models import Categorie, Inventaire, InventaireLigne, InventaireSaisie, InventaireStock, Produit
 from .views import LIGNES_PAR_BLOC_PDF, _mm_aa_to_date, est_admin_ou_gestionnaire, generate_pdf_response_vrais
 
+logger = logging.getLogger('CommercialSoft.inventaire')
+
 GROUPES_SAISIE = ['Administrateur', 'Gestionnaire', 'Comptable', 'Utilisateur']
 
 PRIX = {
@@ -39,6 +42,21 @@ PRIX = {
 def peut_saisir_inventaire(user):
     """Tous les comptes de la boutique (pas ceux du portail client)."""
     return user.is_superuser or user.groups.filter(name__in=GROUPES_SAISIE).exists()
+
+
+def api_saisie_autorisee(vue):
+    """Comme login_required + peut_saisir_inventaire, mais répond en JSON
+    (le poste affiche la raison au lieu d'une page de connexion illisible)."""
+    from functools import wraps
+
+    @wraps(vue)
+    def enveloppe(request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return JsonResponse({'success': False, 'error': "Session expirée : reconnectez-vous."}, status=401)
+        if not peut_saisir_inventaire(request.user):
+            return JsonResponse({'success': False, 'error': "Ce compte n'a pas accès à l'inventaire."}, status=403)
+        return vue(request, *args, **kwargs)
+    return enveloppe
 
 
 def _figer_stock(inventaire, produits):
@@ -241,8 +259,7 @@ def inventaire_saisie(request):
     return render(request, 'CommercialSoft/inventaire_saisie.html', {'aujourdhui': timezone.localdate()})
 
 
-@login_required
-@user_passes_test(peut_saisir_inventaire)
+@api_saisie_autorisee
 @require_GET
 def api_inventaire(request):
     produits = list(Produit.objects.order_by('libelle').values('id', 'libelle', 'codebare', 'perissable'))
@@ -258,12 +275,21 @@ def _refus(message, status=409):
     return JsonResponse({'success': False, 'definitif': True, 'error': message}, status=status)
 
 
-@login_required
-@user_passes_test(peut_saisir_inventaire)
+@api_saisie_autorisee
 @require_POST
 def api_sync_inventaire(request):
     try:
+        return _sync_inventaire(request)
+    except Exception as e:  # le poste garde la feuille et affiche la raison
+        logger.exception("Synchronisation d'inventaire refusée (%s)", request.user.username)
+        return JsonResponse({'success': False, 'error': f"Erreur du serveur : {e}"}, status=500)
+
+
+def _sync_inventaire(request):
+    try:
         payload = json.loads(request.body.decode('utf-8'))
+        if not isinstance(payload, dict):
+            raise ValueError
     except (ValueError, UnicodeDecodeError):
         return _refus("Données illisibles.", 400)
     id_local = (str(payload.get('id_local') or '')[:64]) or None
