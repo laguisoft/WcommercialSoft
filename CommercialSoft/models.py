@@ -428,6 +428,14 @@ class Inventaire(TenantScopedModel):
     cloture_par = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                     related_name='inventaires_clotures')
     date_cloture = models.DateTimeField(null=True, blank=True)
+    # Choix fait à la clôture pour les produits que personne n'a comptés
+    NON_COMPTES_ZERO, NON_COMPTES_THEORIQUE, NON_COMPTES_VALEUR = 'zero', 'theorique', 'valeur'
+    non_comptes = models.CharField(max_length=10, blank=True, default='', choices=[
+        (NON_COMPTES_ZERO, 'Stock mis à 0'),
+        (NON_COMPTES_THEORIQUE, 'Stock théorique maintenu'),
+        (NON_COMPTES_VALEUR, 'Stock fixé à une valeur'),
+    ])
+    valeur_non_comptes = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ['-date', '-id']

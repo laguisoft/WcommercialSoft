@@ -39,7 +39,7 @@
           <option value="tous" {% if filtre == 'tous' %}selected{% endif %}>Tous</option>
           <option value="ecarts" {% if filtre == 'ecarts' %}selected{% endif %}>Avec un écart</option>
           <option value="comptes" {% if filtre == 'comptes' %}selected{% endif %}>Comptés</option>
-          <option value="non_comptes" {% if filtre == 'non_comptes' %}selected{% endif %}>Non comptés (réel = 0)</option>
+          <option value="non_comptes" {% if filtre == 'non_comptes' %}selected{% endif %}>Non comptés</option>
         </select>
       </div>
     </form>
@@ -75,22 +75,65 @@
       </div>
     </div>
     <p class="text-muted">
-      {{ totaux.nb_comptes }} produit(s) compté(s), {{ totaux.nb_non_comptes }} non compté(s) (réel = 0),
+      {{ totaux.nb_comptes }} produit(s) compté(s), {{ totaux.nb_non_comptes }} non compté(s){% if inventaire.est_ouvert %} (comptés à 0 dans les montants tant que l'inventaire n'est pas clôturé){% endif %},
       {{ totaux.nb_ecarts }} avec un écart.
     </p>
 
     {% if inventaire.est_ouvert %}
-      <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center">
-        <span>
-          La clôture remplace le stock de chaque produit par le stock réel.
-          <strong>Les {{ totaux.nb_non_comptes }} produit(s) non compté(s) passeront à 0.</strong>
-          Vérifiez que toutes les feuilles des postes sont synchronisées avant de clôturer.
-        </span>
-        <form method="post" action="{% url 'inventaireCloturer' inventaire.pk %}" class="mt-2 mt-md-0"
-              onsubmit="return confirm('Clôturer l\'inventaire ? Le stock de chaque produit sera remplacé par le stock réel ({{ totaux.nb_non_comptes }} produit(s) non compté(s) passeront à 0). Cette opération est définitive.');">
+      <div class="card card-warning">
+        <div class="card-header"><h3 class="card-title"><i class="fas fa-lock"></i> Clôturer l'inventaire</h3></div>
+        <form method="post" action="{% url 'inventaireCloturer' inventaire.pk %}" id="formCloture">
           {% csrf_token %}
-          <button type="submit" class="btn btn-danger"><i class="fas fa-lock"></i> Clôturer l'inventaire</button>
+          <div class="card-body">
+            <p class="mb-2">
+              Le stock des <strong>{{ totaux.nb_comptes }} produit(s) compté(s)</strong> sera remplacé par la quantité comptée.
+              Vérifiez que toutes les feuilles des postes sont synchronisées : la clôture est définitive.
+            </p>
+            <p class="mb-1"><strong>Que faire des {{ totaux.nb_non_comptes }} produit(s) non compté(s) ?</strong></p>
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="non_comptes" id="ncZero" value="zero" required>
+              <label class="form-check-label" for="ncZero">Passer leur stock à 0</label>
+            </div>
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="non_comptes" id="ncTheorique" value="theorique">
+              <label class="form-check-label" for="ncTheorique">Maintenir le stock théorique (aucun écart pour eux)</label>
+            </div>
+            <div class="form-check d-flex flex-wrap align-items-center gap-2">
+              <input class="form-check-input" type="radio" name="non_comptes" id="ncValeur" value="valeur">
+              <label class="form-check-label" for="ncValeur">Mettre leur stock à :</label>
+              <input type="number" min="0" name="valeur_non_comptes" id="valeurNonComptes" class="form-control form-control-sm"
+                     style="width: 110px;" placeholder="Quantité" disabled>
+            </div>
+          </div>
+          <div class="card-footer">
+            <button type="submit" class="btn btn-danger"><i class="fas fa-lock"></i> Clôturer l'inventaire</button>
+          </div>
         </form>
+      </div>
+      <script>
+        (function () {
+          const form = document.getElementById("formCloture");
+          const valeur = document.getElementById("valeurNonComptes");
+          form.querySelectorAll("input[name=non_comptes]").forEach((r) => r.addEventListener("change", function () {
+            valeur.disabled = !document.getElementById("ncValeur").checked;
+            valeur.required = !valeur.disabled;
+            if (!valeur.disabled) valeur.focus();
+          }));
+          form.addEventListener("submit", function (e) {
+            const choix = form.querySelector("input[name=non_comptes]:checked");
+            if (!choix) return;
+            const suite = { zero: "passeront à 0", theorique: "garderont leur stock théorique",
+                            valeur: "auront un stock de " + valeur.value }[choix.value];
+            if (!confirm("Clôturer l'inventaire ? Les produits comptés prendront la quantité comptée ; les "
+                         + "{{ totaux.nb_non_comptes }} produit(s) non compté(s) " + suite + ". Cette opération est définitive.")) {
+              e.preventDefault();
+            }
+          });
+        })();
+      </script>
+    {% elif inventaire.non_comptes %}
+      <div class="alert alert-secondary">
+        Produits non comptés à la clôture : <strong>{{ inventaire.get_non_comptes_display }}{% if inventaire.non_comptes == 'valeur' %} ({{ inventaire.valeur_non_comptes }}){% endif %}</strong>.
       </div>
     {% endif %}
 
