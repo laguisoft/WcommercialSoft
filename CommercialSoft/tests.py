@@ -2559,3 +2559,28 @@ class DetailReceptionPeremptionTests(TestCase):
         })
         ligne = LivraisonProduit.all_objects.get(livraison=self.livraison)
         self.assertEqual(ligne.peremption, self.date(2027, 3, 1))
+
+
+class SyncVenteEnvoiSimultaneTests(TestCase):
+    """Deux envois simultanés de la même vente (deux onglets) : le second
+    bute sur la contrainte unique client_uid ; il doit répondre « déjà
+    synchronisée » et non « Bad Request »."""
+
+    def test_doublon_simultane_repond_succes(self):
+        from unittest import mock
+        from django.db import IntegrityError as _IE
+        entreprise = Entreprise.objects.create(nom="Boutique Doublon", ville="Conakry")
+        user = get_user_model().objects.create_user(username="vendeur_doublon", password="secret123", entreprise=entreprise)
+        self.client.login(username="vendeur_doublon", password="secret123")
+        produit = Produit.objects.create(entreprise=entreprise, libelle="Riz", quantite=10, prixAchat=1, prixEnGros=1, prixDetail=2)
+        Commande.all_objects.create(entreprise=entreprise, user=user, montant=2, remise=0, typeVente="Detail",
+                                    typePayement="Espece", montantAchat=1, client_uid="double-1")
+        vente = {"id_local": "double-1", "montant": 2, "remise": 0, "typeVente": "Detail", "typePayement": "Espece",
+                 "date": "2026-12-05", "lignes": [{"produit_id": produit.id, "quantite": 1, "prix": 2}]}
+        # L'autre envoi n'était pas encore visible au contrôle anti-doublon : la création bute sur la contrainte
+        with mock.patch("CommercialSoft.views.Commande.objects.filter") as filtre:
+            filtre.return_value.exists.side_effect = [False, True]
+            with mock.patch("CommercialSoft.views.Commande.objects.create", side_effect=_IE("Duplicate entry")):
+                r = self.client.post(reverse("sync_ventes"), data=json.dumps(vente), content_type="application/json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(r.json()["success"])
