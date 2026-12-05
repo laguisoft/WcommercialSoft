@@ -6340,10 +6340,12 @@ def _borne_fin_journee(date_str):
     dateFin 00:00:00) exclurait les ventes faites plus tard dans la journee.
     On evite aussi le lookup '__date' (fonction SQL custom sur SQLite) qui
     peut lever une erreur selon le format de stockage des dates."""
-    from datetime import timedelta
+    from datetime import datetime, timedelta
     if not date_str:
         return None
-    return (_parse_date_vente(date_str) + timedelta(days=1)).isoformat()
+    # Datetime avec fuseau : une date seule (« 2026-12-07 ») sur un DateTimeField
+    # déclenchait « received a naive datetime » dans le journal du serveur.
+    return timezone.make_aware(datetime.combine(_parse_date_vente(date_str) + timedelta(days=1), datetime.min.time()))
 
 
 def _refus_sync_vente(request, id_local, raison):
@@ -6358,6 +6360,7 @@ def sync_ventes(request):
     if request.method != "POST":
         return JsonResponse({"success": False, "error": "Méthode non autorisée"}, status=405)
 
+    id_local = None
     try:
         vente = json.loads(request.body)  # une seule vente envoyée
         # Correction double-sérialisation : si vente est une string, on la parse à nouveau
@@ -6503,6 +6506,14 @@ def sync_ventes(request):
 
         return JsonResponse({"success": True, "message": "✅ Vente synchronisée avec succès !"})
 
+    except IntegrityError:
+        # Même vente envoyée en même temps par deux onglets / deux sondages :
+        # l'autre envoi l'a déjà enregistrée (contrainte unique sur client_uid).
+        if id_local and Commande.objects.filter(client_uid=id_local).exists():
+            return JsonResponse({"success": True, "message": "Vente déjà synchronisée"})
+        import traceback
+        logger_ventes.warning("Synchronisation de vente en échec (%s) :\n%s", request.user.username, traceback.format_exc())
+        return JsonResponse({"success": False, "error": "Erreur d'enregistrement de la vente"}, status=400)
     except Exception as e:
         import traceback
         logger_ventes.warning("Synchronisation de vente en échec (%s) :\n%s", request.user.username, traceback.format_exc())
