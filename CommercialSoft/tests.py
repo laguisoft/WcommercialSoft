@@ -2316,3 +2316,41 @@ class PdfInventaireGrosVolumeTests(TestCase):
         self.assertTrue(response.content.startswith(b'%PDF'))
         self.assertEqual(len(response.context['blocs']), -(-120 // LIGNES_PAR_BLOC_PDF))
         self.assertLess(time.time() - debut, 30)
+
+
+class SyncVenteProduitIntrouvableTests(QuantiteMaxVenteTests):
+    """Vente synchronisée avec un produit inconnu dans l'entreprise : refus
+    clair (raison dans le journal), plus d'erreur ; vente d'une autre
+    entreprise mise en attente."""
+
+    def _envoyer(self, **extra):
+        donnees = {"id_local": "inconnu-1", "user": self.user.id, "typePayement": "Espece", "typeVente": "detail",
+                   "montant": 1, "remise": 0, "date": "2026-12-05",
+                   "lignes": [{"produit_id": 999999, "nom": "Produit supprimé", "quantite": 1, "prix": 1}]}
+        donnees.update(extra)
+        return self.client.post(reverse("sync_ventes"), data=json.dumps(donnees), content_type="application/json")
+
+    def test_produit_introuvable_refus_clair(self):
+        with self.assertLogs('CommercialSoft.ventes', level='WARNING') as journal:
+            response = self._envoyer()
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Produit supprimé (n° 999999)", response.json()["message"])
+        self.assertNotIn("traceback", response.json())
+        self.assertNotIn("Traceback", "\n".join(journal.output))
+        self.assertFalse(self.Commande.objects.filter(client_uid="inconnu-1").exists())
+
+    def test_vente_dune_autre_entreprise_mise_en_attente(self):
+        response = self._envoyer(entreprise=self.entreprise.pk + 1000)
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(response.json()["attente"])
+
+    def test_vente_de_la_bonne_entreprise_acceptee(self):
+        response = self._envoyer(entreprise=self.entreprise.pk,
+                                 lignes=[{"produit_id": self.huile.id, "nom": "Huile", "quantite": 1, "prix": 1}])
+        self.assertTrue(response.json()["success"], response.content)
+
+    def test_client_du_pret_introuvable(self):
+        response = self._envoyer(typePayement="Pret", client=999999,
+                                 lignes=[{"produit_id": self.huile.id, "nom": "Huile", "quantite": 1, "prix": 1}])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Client du prêt introuvable", response.json()["message"])
