@@ -60,6 +60,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'tenants.middleware.TenantMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'CommercialSoft.acces.AccesRefuseMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 

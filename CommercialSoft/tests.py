@@ -999,8 +999,8 @@ class AnnulationDetteClientTests(TestCase):
         from .models import AnnulationDetteClient
         self.client.login(username="vendeur_annul", password="secret123")
         response = self._annuler(1000)
-        self.assertEqual(response.status_code, 302)
-        self.assertIn('/accounts/login/', response['Location'])
+        self.assertEqual(response.status_code, 403)
+        self.assertContains(response, "Accès refusé", status_code=403)
         self.assertFalse(AnnulationDetteClient.objects.exists())
 
     def test_solde_affiche_dans_detail_liste_et_reste(self):
@@ -2445,3 +2445,54 @@ class SyncVenteEnvoiSimultaneTests(TestCase):
                 r = self.client.post(reverse("sync_ventes"), data=json.dumps(vente), content_type="application/json")
         self.assertEqual(r.status_code, 200, r.content)
         self.assertTrue(r.json()["success"])
+
+
+
+class AccesRefuseTests(TestCase):
+    """Page non permise : message « Accès refusé » au lieu d'un renvoi vers la
+    connexion, d'un « 403 Forbidden » ou d'une erreur serveur."""
+
+    def setUp(self):
+        self.entreprise = Entreprise.objects.create(nom="Boutique Accès", ville="Conakry")
+        user = get_user_model().objects.create_user(username="caissier_acces", password="secret123", entreprise=self.entreprise)
+        user.groups.add(Group.objects.get_or_create(name="Utilisateur")[0])
+
+    def test_page_reservee_affiche_acces_refuse(self):
+        self.client.login(username="caissier_acces", password="secret123")
+        r = self.client.get(reverse("inventairesListe"))
+        self.assertContains(r, "Accès refusé", status_code=403)
+        self.assertContains(r, "caissier_acces", status_code=403)
+
+    def test_page_superadmin_affiche_acces_refuse(self):
+        self.client.login(username="caissier_acces", password="secret123")
+        self.assertContains(self.client.get(reverse("sauvegarde")), "Accès refusé", status_code=403)
+
+    def test_api_repond_en_json(self):
+        self.client.login(username="caissier_acces", password="secret123")
+        r = self.client.post(reverse("api_sync_livraisons"), data="{}", content_type="application/json")
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("droit", r.json()["error"])
+
+    def test_non_connecte_va_toujours_a_la_connexion(self):
+        r = self.client.get(reverse("inventairesListe"))
+        self.assertEqual(r.status_code, 302)
+        self.assertIn("/accounts/login/", r["Location"])
+
+    def test_page_introuvable(self):
+        self.client.login(username="caissier_acces", password="secret123")
+        self.assertContains(self.client.get("/commerce/cette-page-nexiste-pas/"), "Page introuvable", status_code=404)
+
+
+class ReceptionParProduitTotalTests(TestCase):
+    def test_total_montant_et_quantite(self):
+        entreprise = Entreprise.objects.create(nom="Boutique Total", ville="Conakry")
+        user = get_user_model().objects.create_user(username="gest_total", password="secret123", entreprise=entreprise)
+        user.groups.add(Group.objects.get_or_create(name="Gestionnaire")[0])
+        self.client.login(username="gest_total", password="secret123")
+        f = Fournisseur.objects.create(entreprise=entreprise, nom="F", adresse="x", telephone="620000000")
+        p = Produit.objects.create(entreprise=entreprise, libelle="Riz", quantite=1, prixAchat=1, prixEnGros=1, prixDetail=1)
+        liv = Livraison.objects.create(entreprise=entreprise, fournisseur=f, montant=0, date="2026-12-09")
+        LivraisonProduit.objects.create(entreprise=entreprise, livraison=liv, produit=p, quantite=3, prix=1000, prixDetail=1)
+        LivraisonProduit.objects.create(entreprise=entreprise, livraison=liv, produit=p, quantite=2, prix=500, prixDetail=1)
+        r = self.client.post(reverse("rechercheReceptionParProduit"), {"dateDebut": "2026-12-01", "dateFin": "2026-12-31"})
+        self.assertEqual((r.json()["total_montant"], r.json()["total_quantite"]), (4000, 5))

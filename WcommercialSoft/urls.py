@@ -41,3 +41,8 @@ urlpatterns = [
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+
+# Pages d'erreur lisibles (au lieu de « Server Error (500) » / « 403 Forbidden »)
+handler403 = 'CommercialSoft.acces.acces_refuse'
+handler404 = 'CommercialSoft.acces.page_introuvable'
+handler500 = 'CommercialSoft.acces.erreur_serveur'

@@ -1171,6 +1171,13 @@ def recherche_reception_produit(request):
         if idProduit:
             livraisons_produits = livraisons_produits.filter(produit__id=idProduit)
 
+        # Totaux sur toutes les lignes trouvées (pas seulement celles affichées)
+        totaux = livraisons_produits.aggregate(
+            total_quantite=Sum('quantite'),
+            total_montant=Sum(ExpressionWrapper(F('quantite') * F('prix'), output_field=BigIntegerField())),
+            nombre_lignes=Count('id'),
+        )
+
         # Construction de la réponse
         resultats = []
         for lp in livraisons_produits.order_by('-livraison__date')[:MAX_RESULTATS_RECHERCHE]:
@@ -1183,7 +1190,12 @@ def recherche_reception_produit(request):
                 "date_livraison": lp.livraison.date.strftime("%Y-%m-%d"),
             })
 
-        return JsonResponse({"livraisons": resultats})
+        return JsonResponse({
+            "livraisons": resultats,
+            "total_montant": totaux['total_montant'] or 0,
+            "total_quantite": totaux['total_quantite'] or 0,
+            "nombre": totaux['nombre_lignes'],
+        })
 
     return JsonResponse({"error": "Requête invalide"}, status=400)
 
@@ -5131,7 +5143,11 @@ def pdf_etat_reception_produit(request):
                 })
 
             infoBoutique=request.entreprise
-            context = {'listes': resultats, 'boutique':infoBoutique}
+            context = {
+                'listes': resultats, 'boutique':infoBoutique,
+                'total_montant': sum(r['montant'] for r in resultats),
+                'total_quantite': sum(r['quantite'] for r in resultats),
+            }
             return generate_pdf_response_vrais("CommercialSoft/pdfReceptionProduit.html", context)
 
         except Exception as e:
