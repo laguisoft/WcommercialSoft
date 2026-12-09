@@ -242,8 +242,8 @@
                         <td>${data.fournisseur}</td>
                         <td>${data.produit}</td>
                         <td class="text-center">${data.quantite}</td>
-                        <td class="text-center">${data.prix}</td>
-                        <td class="text-center">${data.quantite * data.prix}</td>
+                        <td class="text-center">${Number(data.prix).toLocaleString('fr-FR')}</td>
+                        <td class="text-center">${(data.quantite * data.prix).toLocaleString('fr-FR')}</td>
                         <td class="text-center">${data.date_livraison}</td>
                     </tr>
               `);
@@ -251,6 +251,12 @@
           } else {
             patientsTable.append('<tr><td colspan="7" class="text-center">Aucun ligne trouvée.</td></tr>');
           }
+          let total = "Total : " + Number(response.total_montant || 0).toLocaleString('fr-FR') + " GNF"
+                    + " (" + Number(response.total_quantite || 0).toLocaleString('fr-FR') + " article(s))";
+          if (response.nombre > (response.livraisons || []).length) {
+            total += " — " + response.livraisons.length + " ligne(s) affichée(s) sur " + response.nombre;
+          }
+          $('#montantDepense').text(total);
         },
         error: function (xhr, status, error) {
           alert('Une erreur est survenue. Veuillez réessayer. '+error);

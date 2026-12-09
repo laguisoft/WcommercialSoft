@@ -187,6 +187,17 @@
                     </tr>
                   {% endif %}
                 </tbody>
+                {% if listes %}
+                <tfoot>
+                    <tr>
+                        <td colspan="3" style="text-align: right; font-weight: bold;">Total</td>
+                        <td style="text-align: center; font-weight: bold;">{{ total_quantite }}</td>
+                        <td></td>
+                        <td style="text-align: center; font-weight: bold;">{{ total_montant|floatformat:"0g" }}</td>
+                        <td></td>
+                    </tr>
+                </tfoot>
+                {% endif %}
             </table>
         </div>
 

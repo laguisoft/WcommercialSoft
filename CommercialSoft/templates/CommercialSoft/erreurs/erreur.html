@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ titre }} — Commercial soft</title>
+  <style>
+    body { margin: 0; font-family: "Segoe UI", Roboto, Arial, sans-serif; background: #f1f5fb; color: #273444;
+           min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+    .boite { background: #fff; max-width: 520px; width: calc(100% - 32px); border-radius: 10px; padding: 32px 28px;
+             box-shadow: 0 6px 24px rgba(0, 0, 0, .08); text-align: center; border-top: 5px solid #1977cc; }
+    .icone { font-size: 46px; line-height: 1; }
+    h1 { font-size: 1.5rem; margin: 12px 0 10px; color: #1f4f82; }
+    p { line-height: 1.5; margin: 0 0 8px; }
+    .qui { color: #6c757d; font-size: .9rem; }
+    .boutons { margin-top: 22px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .boutons a { text-decoration: none; padding: 9px 18px; border-radius: 6px; font-weight: 600; }
+    .retour { background: #e9ecef; color: #273444; }
+    .accueil { background: #1977cc; color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="boite">
+    <div class="icone">{{ icone }}</div>
+    <h1>{{ titre }}</h1>
+    <p>{{ message }}</p>
+    {% if utilisateur %}<p class="qui">Connecté en tant que <strong>{{ utilisateur }}</strong>.</p>{% endif %}
+    <div class="boutons">
+      <a href="javascript:history.back()" class="retour">← Revenir en arrière</a>
+      <a href="/commerce/dashboard/" class="accueil">Accueil</a>
+    </div>
+  </div>
+</body>
+</html>
