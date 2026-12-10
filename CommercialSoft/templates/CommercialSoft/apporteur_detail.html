@@ -1,0 +1,51 @@
+{% extends "CommercialSoft/starter-page.html" %}
+{% load static %}
+
+{% block css %}
+    <link rel="stylesheet" href="{% static 'autre/plugins/fontawesome-free/css/all.min.css' %}">
+    <link rel="stylesheet" href="{% static 'autre/dist/css/adminlte.min.css' %}">
+{% endblock %}
+
+{% block corp %}
+<section class="content pt-0">
+  <div class="container-fluid">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-2">
+      <h4 class="mb-0">Ventes apportées par {{ apporteur.nom }}</h4>
+      <a href="{% url 'apporteurs' %}?date_debut={{ debut }}&date_fin={{ fin }}" class="btn btn-light btn-sm"><i class="fas fa-arrow-left"></i> Apporteurs</a>
+    </div>
+    <form method="get" class="row g-2 align-items-end mb-3">
+      <div class="col-sm-4 col-md-3">
+        <label for="date_debut" class="form-label mb-0">Du</label>
+        <input type="date" name="date_debut" id="date_debut" class="form-control" value="{{ debut }}">
+      </div>
+      <div class="col-sm-4 col-md-3">
+        <label for="date_fin" class="form-label mb-0">Au</label>
+        <input type="date" name="date_fin" id="date_fin" class="form-control" value="{{ fin }}">
+      </div>
+      <div class="col-auto"><button type="submit" class="btn btn-secondary"><i class="fas fa-search"></i> Afficher</button></div>
+    </form>
+    <h5 class="text-danger">Total : {{ total|floatformat:"0g" }} GNF ({{ ventes|length }} vente(s))</h5>
+    <div class="card card-primary">
+      <div class="card-body p-0 table-responsive">
+        <table class="table table-bordered table-striped table-sm mb-0">
+          <thead><tr><th>Date</th><th class="text-center">N° vente</th><th>Client</th><th>Vendeur</th><th>Paiement</th><th class="text-end">Montant</th></tr></thead>
+          <tbody>
+            {% for v in ventes %}
+              <tr>
+                <td>{{ v.date|date:"d/m/Y H:i" }}</td>
+                <td class="text-center">{{ v.pk }}</td>
+                <td>{{ v.client.nom|default:"" }}</td>
+                <td>{{ v.user.username }}</td>
+                <td>{{ v.typePayement }}</td>
+                <td class="text-end">{{ v.net|floatformat:"0g" }}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="6" class="text-center text-muted">Aucune vente sur cette période.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

@@ -235,6 +235,7 @@
                     <li><a href="{% url 'commerce_listeClient' %}">Situation Clients</a></li>
                     {% if user.groups.count == 1 and user.groups.first.name != "Utilisateur" %}
                     <li><a href="{% url 'commerce_situationBoutique' %}">Situation boutique</a></li>
+                    <li><a href="{% url 'apporteurs' %}">Apporteurs de clients</a></li>
                     {% endif %}
                   </ul>
                 </li>
@@ -376,6 +377,7 @@
   </script>
 
   {% include "CommercialSoft/partials/progression.html" %}
+  {% include "CommercialSoft/partials/partage_pdf.html" %}
 
   {% block js %}
   {% endblock %}

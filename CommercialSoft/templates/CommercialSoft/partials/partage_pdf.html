@@ -1,0 +1,148 @@
+{% comment %}
+Visionneuse des documents imprimés (PDF) avec « Imprimer », « Télécharger »
+et « Envoyer par WhatsApp ». Dans le gabarit (et non dans un fichier
+statique) : elle arrive avec git pull, sans collectstatic.
+
+  afficherPdf(fenetre, urlBlob)      fenêtre déjà ouverte + PDF reçu (blob)
+  ouvrirPdfUrl(url)                  ouvre un PDF par son adresse
+  ouvrirPdfFormulaire(formulaire)    envoie un formulaire dont la réponse est un PDF
+  <a data-pdf href="...">  et  <form data-pdf ...>  passent automatiquement par la visionneuse.
+{% endcomment %}
+<script>
+(function () {
+  // Nom du fichier d'après l'adresse (ex. /commerce/reception/produit -> reception-produit_2026-12-10.pdf)
+  function nomFichier(adresse) {
+    let chemin = "";
+    try { chemin = new URL(adresse || window.location.href, window.location.href).pathname; } catch (e) {}
+    const morceaux = chemin.split("/").filter((m) => m && m !== "commerce" && m !== "etat");
+    const base = morceaux.join("-").replace(/[^\w-]+/g, "") || "document";
+    const jour = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    return base + "_" + jour + ".pdf";
+  }
+
+  // Page écrite dans la fenêtre du document : le script s'y exécute, pour que le
+  // partage (navigator.share) parte d'un clic fait dans cette fenêtre.
+  function pageVisionneuse(url, nom) {
+    const echap = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${echap(nom)}</title>
+<style>
+  html,body{margin:0;height:100%;font-family:"Segoe UI",Roboto,Arial,sans-serif}
+  body{display:flex;flex-direction:column;background:#525659}
+  .barre{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:#1977cc;color:#fff}
+  .barre .nom{flex:1 1 200px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .barre button,.barre a{border:0;border-radius:5px;padding:8px 14px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none}
+  .imprimer{background:#fff;color:#1977cc}.telecharger{background:#e9ecef;color:#273444}
+  .whatsapp{background:#25d366;color:#fff}
+  .aide{background:#fff3cd;color:#664d03;padding:8px 12px;font-size:14px;display:none}
+  iframe{flex:1;border:0;width:100%;background:#fff}
+  .tel{color:#dce9f7;font-size:12px;width:100%}
+</style></head><body>
+<div class="barre">
+  <span class="nom">${echap(nom)}</span>
+  <button class="imprimer" id="imprimer">🖨️ Imprimer</button>
+  <a class="telecharger" id="telecharger" href="${url}" download="${echap(nom)}">⬇️ Télécharger</a>
+  <button class="whatsapp" id="whatsapp">WhatsApp</button>
+  <span class="tel">Sur téléphone, si le document ne s'affiche pas ci-dessous : Télécharger ou WhatsApp.</span>
+</div>
+<div class="aide" id="aide"></div>
+<iframe id="doc" src="${url}" title="Document"></iframe>
+<script>
+  const nom = ${JSON.stringify(nom)};
+  let url = ${JSON.stringify(url)}, copie = null;
+  // Copie propre à cette fenêtre : le document reste disponible même si la page d'origine change
+  fetch(url).then((r) => r.blob()).then((b) => {
+    copie = b; url = URL.createObjectURL(b); document.getElementById("telecharger").href = url;
+  }).catch(() => {});
+  document.getElementById("imprimer").onclick = function () {
+    try { document.getElementById("doc").contentWindow.focus(); document.getElementById("doc").contentWindow.print(); }
+    catch (e) { window.open(url, "_blank"); }
+  };
+  function aide(html) { const a = document.getElementById("aide"); a.innerHTML = html; a.style.display = "block"; }
+  document.getElementById("whatsapp").onclick = async function () {
+    let fichier = null;
+    try { fichier = new File([copie || await (await fetch(url)).blob()], nom, { type: "application/pdf" }); } catch (e) {}
+    // Téléphone (et Windows / Mac récents) : envoi direct du fichier, choisir WhatsApp dans la liste
+    if (fichier && navigator.canShare && navigator.canShare({ files: [fichier] })) {
+      try { await navigator.share({ files: [fichier], title: nom }); return; }
+      catch (e) { if (e && e.name === "AbortError") return; }
+    }
+    // Sinon : le fichier est téléchargé et WhatsApp s'ouvre ; il reste à joindre le fichier
+    document.getElementById("telecharger").click();
+    window.open("https://wa.me/?text=" + encodeURIComponent("Bonjour, voici le document « " + nom + " » (fichier PDF joint)."), "_blank");
+    aide("Le fichier <b>" + nom.replace(/</g, "&lt;") + "</b> vient d'être téléchargé. Dans WhatsApp, choisissez le contact puis "
+         + "joignez-le avec le trombone 📎 (Document).");
+  };
+<\/script>
+</body></html>`;
+  }
+
+  window.afficherPdf = function (fenetre, url, nom) {
+    nom = nom || nomFichier();
+    if (!fenetre || fenetre.closed) { window.open(url, "_blank"); return; }
+    try {
+      fenetre.document.open();
+      fenetre.document.write(pageVisionneuse(url, nom));
+      fenetre.document.close();
+    } catch (e) {
+      fenetre.location.href = url;  // visionneuse impossible : le PDF seul, comme avant
+    }
+  };
+
+  function attendre(fenetre) {
+    if (!fenetre) return;
+    try {
+      fenetre.document.write('<p style="font-family:sans-serif;padding:20px">Préparation du document…</p>');
+    } catch (e) {}
+  }
+
+  function recevoir(fenetre, promesse, secours, adresse) {
+    promesse
+      .then((r) => {
+        const type = r.headers.get("Content-Type") || "";
+        if (!r.ok || type.indexOf("pdf") === -1) throw new Error("pas un PDF");
+        return r.blob();
+      })
+      .then((blob) => window.afficherPdf(fenetre, URL.createObjectURL(blob), nomFichier(adresse)))
+      .catch(() => { if (fenetre && !fenetre.closed) fenetre.close(); secours(); });
+  }
+
+  window.ouvrirPdfUrl = function (url) {
+    const fenetre = window.open("", "_blank");
+    if (!fenetre) { window.location.href = url; return; }
+    attendre(fenetre);
+    recevoir(fenetre, fetch(url, { credentials: "same-origin" }), () => window.open(url, "_blank"), url);
+  };
+
+  window.ouvrirPdfFormulaire = function (formulaire) {
+    const fenetre = window.open("", "_blank");
+    if (!fenetre) { HTMLFormElement.prototype.submit.call(formulaire); return; }
+    attendre(fenetre);
+    const methode = (formulaire.getAttribute("method") || "get").toUpperCase();
+    const donnees = new FormData(formulaire);
+    let promesse;
+    if (methode === "GET") {
+      const adresse = new URL(formulaire.action || window.location.href, window.location.href);
+      for (const [cle, valeur] of donnees.entries()) adresse.searchParams.append(cle, valeur);
+      promesse = fetch(adresse, { credentials: "same-origin" });
+    } else {
+      promesse = fetch(formulaire.action, { method: "POST", body: donnees, credentials: "same-origin" });
+    }
+    recevoir(fenetre, promesse, () => HTMLFormElement.prototype.submit.call(formulaire), formulaire.action);
+  };
+
+  document.addEventListener("click", function (e) {
+    const lien = e.target.closest && e.target.closest("a[data-pdf]");
+    if (!lien || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    window.ouvrirPdfUrl(lien.href);
+  });
+  document.addEventListener("submit", function (e) {
+    const formulaire = e.target;
+    if (!formulaire.matches || !formulaire.matches("form[data-pdf]") || e.defaultPrevented) return;
+    e.preventDefault();
+    window.ouvrirPdfFormulaire(formulaire);
+  });
+})();
+</script>

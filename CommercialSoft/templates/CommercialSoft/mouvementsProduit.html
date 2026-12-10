@@ -94,7 +94,7 @@
                   <tr>
                     <td class="text-center">{{ ligne.date|date:"d/m/Y" }}</td>
                     <td class="text-center">
-                      <a href="{% url 'pdf_facture_proforma_2' ligne.commande.id %}" target="_blank">N° {{ ligne.commande.id }}</a>
+                      <a href="{% url 'pdf_facture_proforma_2' ligne.commande.id %}" data-pdf target="_blank">N° {{ ligne.commande.id }}</a>
                       <br><small class="text-muted">{{ ligne.commande.typePayement }}</small>
                     </td>
                     <td>

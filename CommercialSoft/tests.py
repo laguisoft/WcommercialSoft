@@ -2496,3 +2496,110 @@ class ReceptionParProduitTotalTests(TestCase):
         LivraisonProduit.objects.create(entreprise=entreprise, livraison=liv, produit=p, quantite=2, prix=500, prixDetail=1)
         r = self.client.post(reverse("rechercheReceptionParProduit"), {"dateDebut": "2026-12-01", "dateFin": "2026-12-31"})
         self.assertEqual((r.json()["total_montant"], r.json()["total_quantite"]), (4000, 5))
+
+
+class ApporteursTests(TestCase):
+    """Apporteur choisi à la vente (sync hors ligne) et situation « qui envoie le plus »."""
+
+    def setUp(self):
+        from .models import Apporteur
+        self.entreprise = Entreprise.objects.create(nom="Pharmacie Apport", ville="Conakry")
+        autre = Entreprise.objects.create(nom="Autre Apport", ville="Kindia")
+        self.admin = get_user_model().objects.create_user(username="admin_apport", password="secret123", entreprise=self.entreprise)
+        self.admin.groups.add(Group.objects.get_or_create(name="Administrateur")[0])
+        self.client.login(username="admin_apport", password="secret123")
+        self.produit = Produit.objects.create(entreprise=self.entreprise, libelle="Amox", quantite=50,
+                                              prixAchat=100, prixEnGros=150, prixDetail=200)
+        self.dr_a = Apporteur.objects.create(entreprise=self.entreprise, nom="Dr A")
+        self.dr_b = Apporteur.objects.create(entreprise=self.entreprise, nom="Dr B")
+        self.etranger = Apporteur.objects.create(entreprise=autre, nom="Dr Ailleurs")
+
+    def _vendre(self, id_local, apporteur, quantite):
+        from django.utils import timezone as tz
+        r = self.client.post(reverse("sync_ventes"), content_type="application/json", data=json.dumps({
+            "id_local": id_local, "montant": 200 * quantite, "remise": 0, "typeVente": "detail",
+            "typePayement": "Espece", "date": tz.localdate().isoformat(), "apporteur": apporteur,
+            "lignes": [{"produit_id": self.produit.id, "quantite": quantite, "prix": 200}],
+        }))
+        self.assertEqual(r.status_code, 200, r.content)
+        return Commande.all_objects.get(client_uid=id_local)
+
+    def test_vente_avec_apporteur_et_situation(self):
+        self.assertEqual(self._vendre("a1", self.dr_a.id, 1).apporteur, self.dr_a)
+        self._vendre("b1", self.dr_b.id, 3)
+        self._vendre("b2", self.dr_b.id, 2)
+        self.assertIsNone(self._vendre("x1", self.etranger.id, 1).apporteur)  # autre entreprise : ignoré
+        self.assertIsNone(self._vendre("n1", None, 1).apporteur)
+        liste = self.client.get(reverse("apporteurs")).context["apporteurs"]
+        self.assertEqual([(a.nom, a.nb_ventes, a.montant) for a in liste[:2]], [("Dr B", 2, 1000), ("Dr A", 1, 200)])
+        self.assertNotIn("Dr Ailleurs", [a.nom for a in liste])
+
+    def test_api_produits_donne_les_apporteurs_actifs(self):
+        self.dr_b.actif = False
+        self.dr_b.save()
+        noms = [a["nom"] for a in self.client.get(reverse("api_produits")).json()["apporteurs"]]
+        self.assertEqual(noms, ["Dr A"])
+
+    def test_supprimer_apporteur_avec_ventes_le_desactive(self):
+        self._vendre("a1", self.dr_a.id, 1)
+        self.client.post(reverse("apporteurSupprimer", args=[self.dr_a.id]))
+        self.dr_a.refresh_from_db()
+        self.assertFalse(self.dr_a.actif)
+
+
+class ImportReceptionTests(TestCase):
+    """Import Excel / CSV dans la réception : quantités du fichier, prix et péremption de la base."""
+
+    def setUp(self):
+        import datetime
+        self.entreprise = Entreprise.objects.create(nom="Pharma Import", ville="Conakry")
+        user = get_user_model().objects.create_user(username="gest_import", password="secret123", entreprise=self.entreprise)
+        user.groups.add(Group.objects.get_or_create(name="Gestionnaire")[0])
+        self.client.login(username="gest_import", password="secret123")
+        self.amox = Produit.objects.create(entreprise=self.entreprise, libelle="Amoxicilline 1g", codebare="3400001",
+                                           quantite=5, prixAchat=4000, prixEnGros=4200, prixDetail=4500,
+                                           datePeremption=datetime.date(2027, 3, 15))
+        self.coton = Produit.objects.create(entreprise=self.entreprise, libelle="Coton", quantite=5, perissable=False,
+                                            prixAchat=1000, prixEnGros=1100, prixDetail=1500)
+
+    def _importer(self, nom, contenu):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return self.client.post(reverse("api_import_reception"), {"fichier": SimpleUploadedFile(nom, contenu)}).json()
+
+    def test_csv_avec_code_barres_et_inconnu(self):
+        csv_ = "Désignation;Code-barres;Qté\nPeu importe;3400001;12\ncoton;;4\nProduit absent;;7\nCoton;;\n".encode("utf-8")
+        out = self._importer("facture.csv", csv_)
+        self.assertTrue(out["success"], out)
+        amox = next(l for l in out["lignes"] if l["produit_id"] == self.amox.id)
+        self.assertEqual((amox["quantite"], amox["prix"], amox["prixDetail"], amox["peremption"]), (12, 4000, 4500, "03/27"))
+        coton = next(l for l in out["lignes"] if l["produit_id"] == self.coton.id)
+        self.assertEqual((coton["quantite"], coton["peremption"]), (4, ""))
+        self.assertEqual(out["inconnus"], [{"nom": "Produit absent", "code": "", "quantite": 7}])
+        self.assertEqual(out["ignores"], 1)
+
+    def test_modele_excel_puis_import(self):
+        import io
+        from openpyxl import load_workbook
+        r = self.client.get(reverse("modeleImportReception"))
+        classeur = load_workbook(io.BytesIO(r.content))
+        feuille = classeur.active
+        self.assertEqual([c.value for c in feuille[1]], ["Produit", "Code-barres", "Quantité"])
+        feuille["C2"] = 3  # Amoxicilline (1re ligne, ordre alphabétique)
+        tampon = io.BytesIO()
+        classeur.save(tampon)
+        out = self._importer("reception.xlsx", tampon.getvalue())
+        self.assertEqual([(l["nom"], l["quantite"]) for l in out["lignes"]], [("Amoxicilline 1g", 3)])
+
+    def test_fichier_sans_colonnes(self):
+        out = self._importer("x.csv", b"a;b\n1;2\n")
+        self.assertFalse(out["success"])
+        self.assertIn("Quantité", out["error"])
+
+
+class VisionneusePdfTests(TestCase):
+    def test_visionneuse_chargee_sur_les_pages(self):
+        entreprise = Entreprise.objects.create(nom="Boutique Pdf", ville="Conakry")
+        user = get_user_model().objects.create_user(username="admin_pdf", password="secret123", entreprise=entreprise)
+        user.groups.add(Group.objects.get_or_create(name="Administrateur")[0])
+        self.client.login(username="admin_pdf", password="secret123")
+        self.assertContains(self.client.get(reverse("commerce_dashboard")), "window.afficherPdf")

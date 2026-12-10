@@ -159,6 +159,8 @@ class Commande(TenantScopedModel):
     montantAchat=models.PositiveBigIntegerField()
     # pour la gestion hors ligne
     client_uid = models.CharField(max_length=64, null=True, blank=True)
+    # Personne qui a envoyé le client (prescripteur...), choisie discrètement à la vente
+    apporteur = models.ForeignKey('Apporteur', on_delete=models.SET_NULL, null=True, blank=True, related_name='ventes')
 
     class Meta:
         constraints = [
@@ -486,3 +488,20 @@ class InventaireLigne(TenantScopedModel):
     quantite = models.PositiveIntegerField()
     # Facultative : saisie au format MM/AA, reportée sur le produit à la clôture
     peremption = models.DateField(null=True, blank=True)
+
+
+class Apporteur(TenantScopedModel):
+    """Personne qui envoie des clients à la boutique (prescripteur pour une pharmacie...)."""
+    nom = models.CharField(max_length=100)
+    telephone = models.CharField(max_length=30, blank=True, default='')
+    commentaire = models.CharField(max_length=200, blank=True, default='')
+    actif = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['nom']
+        constraints = [
+            models.UniqueConstraint(fields=['entreprise', 'nom'], name='apporteur_nom_unique_par_entreprise'),
+        ]
+
+    def __str__(self):
+        return self.nom

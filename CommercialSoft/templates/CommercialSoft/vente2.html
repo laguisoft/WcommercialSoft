@@ -351,6 +351,14 @@
                 </div>
               </div>
             </div>
+            {# Apporteur du client : volontairement discret (petit champ « Réf. » gris) #}
+            <div class="col-auto ms-auto ml-auto d-flex align-items-center" style="gap:4px;">
+              <label for="apporteurVente" class="mb-0 text-muted" style="font-size:.75rem;font-weight:normal;">Réf.</label>
+              <select id="apporteurVente" class="form-control form-control-sm text-muted"
+                      style="width:140px;font-size:.75rem;background:#f8f9fa;border-color:#eee;">
+                <option value=""></option>
+              </select>
+            </div>
           </div>
             
         </div><!-- /.container-fluid -->
@@ -446,14 +454,29 @@ async function chargerProduits() {
     produitsCache = data.produits;
     await localforage.setItem("produits", produitsCache);
     await localforage.setItem("clients", data.clients);
+    await localforage.setItem("apporteurs", data.apporteurs || []);
     remplirSelectClients(data.clients);
+    remplirSelectApporteurs(data.apporteurs || []);
     console.log("✅ Produits et clients chargés depuis API");
   } catch {
     produitsCache = await localforage.getItem("produits") || [];
     let clients = await localforage.getItem("clients") || [];
     remplirSelectClients(clients);
+    remplirSelectApporteurs(await localforage.getItem("apporteurs") || []);
     console.warn("⚠️ Hors ligne : données locales utilisées");
   }
+}
+
+function remplirSelectApporteurs(apporteurs) {
+  let select = document.getElementById("apporteurVente");
+  if (!select) return;
+  select.innerHTML = '<option value=""></option>';
+  apporteurs.forEach(a => {
+    let option = document.createElement("option");
+    option.value = a.id;
+    option.textContent = a.nom;
+    select.appendChild(option);
+  });
 }
 
 function remplirSelectClients(clients) {
@@ -968,6 +991,7 @@ async function validerVente() {
       dateEcheance: dateEcheance,
       commentaire: commentaire,
       montantVerse: typePayementVal === "Pret" ? montantVerse : 0,
+      apporteur: parseInt((document.getElementById("apporteurVente") || {}).value) || null,
       clientSpecialNom: infoClientSpecial ? infoClientSpecial.nom : null,
       clientSpecialPrenom: infoClientSpecial ? infoClientSpecial.prenom : null,
       clientSpecialTelephone: infoClientSpecial ? infoClientSpecial.telephone : null,
@@ -992,6 +1016,7 @@ async function validerVente() {
   document.getElementById("id_client").value = "";   // reset client
   document.getElementById("dateEch").value = "";     // reset échéance
   document.getElementById("id_commentaire").value = ""; // reset commentaire
+  if (document.getElementById("apporteurVente")) document.getElementById("apporteurVente").value = "";
   togglePret();
 
   afficherPanier();
@@ -1003,7 +1028,7 @@ async function validerVente() {
   let jsonDataInput = document.getElementById("jsonDataInputPdfRecu");
   jsonDataInput.value = JSON.stringify(venteData); // 🔥 remplir correctement
   console.log("Données envoyées pour reçu :", jsonDataInput.value); // debug
-  document.getElementById("formExportPDFRecu").submit();
+  ouvrirPdfFormulaire(document.getElementById("formExportPDFRecu"));
 }*/
   if (confirm("Voulez-vous imprimer le reçu ?")) {
     // tu as déjà venteData (panier, total, etc.)
@@ -1338,7 +1363,7 @@ if (result.isConfirmed) {
   let jsonDataInput = document.getElementById("jsonDataInputPdf");
   jsonDataInput.value = JSON.stringify(venteData);
 
-  document.getElementById("formExportPDF").submit();
+  ouvrirPdfFormulaire(document.getElementById("formExportPDF"));
 
   Swal.fire({
     icon: "success",
@@ -1416,7 +1441,7 @@ window.onload = chargerProduits;
 
     // envoie dans input caché
     $("#jsonDataInputPdf").val(JSON.stringify(dataFinale));
-    $("#formExportPDF").submit();
+    ouvrirPdfFormulaire(document.getElementById("formExportPDF"));
 });
 
 
@@ -1714,6 +1739,7 @@ document.addEventListener("keydown", function(e) {
 {% include "CommercialSoft/includes/modal_nouveau_client.html" %}
 
 
+{% include "CommercialSoft/partials/partage_pdf.html" %}
 </body>
 
 </html>

@@ -213,7 +213,7 @@
             success: function (response) {
                 let blob = new Blob([response], { type: "application/pdf" });
                 let url = URL.createObjectURL(blob);
-                pdfWindow.location.href = url;  // Charger le PDF dans la nouvelle fenêtre
+                afficherPdf(pdfWindow, url);  // Charger le PDF dans la nouvelle fenêtre
             },
             error: function () {
                 alert('Une erreur est survenue. Veuillez réessayer.');

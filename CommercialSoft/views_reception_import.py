@@ -1,0 +1,163 @@
+"""Import d'un fichier (Excel ou CSV) dans la page de réception.
+
+Le fichier donne les produits (nom ou code-barres) et leurs quantités. Les
+prix et la date de péremption viennent de la fiche du produit en base ;
+l'utilisateur les corrige dans le tableau de la réception si besoin. Rien
+n'est enregistré ici : les lignes vont dans le tableau de la page, et la
+réception est validée comme d'habitude.
+"""
+import csv
+import io
+import unicodedata
+
+from django.contrib.auth.decorators import login_required, user_passes_test
+from django.http import HttpResponse, JsonResponse
+from django.views.decorators.http import require_POST
+
+from .models import Produit
+from .views import est_admin_ou_gestionnaire
+
+MAX_LIGNES = 5000
+
+# En-têtes reconnues (sans accents, en minuscules, sans espaces ni tirets)
+ENTETES = {
+    'produit': {'produit', 'produits', 'libelle', 'designation', 'nom', 'article', 'nomproduit'},
+    'code': {'code', 'codebarre', 'codebarres', 'codebare', 'cb', 'ean', 'reference', 'ref'},
+    'quantite': {'quantite', 'qte', 'qt', 'quantites', 'nombre', 'nb'},
+}
+
+
+def _normaliser(texte):
+    texte = unicodedata.normalize('NFKD', str(texte or '')).encode('ascii', 'ignore').decode()
+    return ''.join(c for c in texte.lower() if c.isalnum())
+
+
+def _lire_lignes(fichier):
+    nom = (fichier.name or '').lower()
+    if nom.endswith('.xlsx') or nom.endswith('.xlsm'):
+        from openpyxl import load_workbook
+        feuille = load_workbook(fichier, read_only=True, data_only=True).worksheets[0]
+        return [list(r) for r in feuille.iter_rows(values_only=True)]
+    if nom.endswith('.csv') or nom.endswith('.txt'):
+        brut = fichier.read()
+        try:
+            texte = brut.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            texte = brut.decode('latin-1')
+        try:
+            dialecte = csv.Sniffer().sniff(texte[:4096], delimiters=';,\t')
+        except csv.Error:
+            class dialecte(csv.excel):
+                delimiter = ';' if texte.count(';') > texte.count(',') else ','
+        return [r for r in csv.reader(io.StringIO(texte), dialecte)]
+    raise ValueError("Format non pris en charge : choisissez un fichier Excel (.xlsx) ou CSV (.csv).")
+
+
+def _colonnes(entete):
+    cols = {}
+    for i, valeur in enumerate(entete):
+        cle = _normaliser(valeur)
+        for nom, variantes in ENTETES.items():
+            if cle in variantes and nom not in cols:
+                cols[nom] = i
+    return cols
+
+
+def _quantite(valeur):
+    if valeur is None or str(valeur).strip() == '':
+        return None
+    try:
+        return int(float(str(valeur).replace(' ', '').replace(' ', '').replace(',', '.')))
+    except ValueError:
+        return None
+
+
+def _mm_aa(produit):
+    if not produit.perissable or not produit.datePeremption:
+        return ''
+    return produit.datePeremption.strftime('%m/%y')
+
+
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
+@require_POST
+def api_import_reception(request):
+    fichier = request.FILES.get('fichier')
+    if not fichier:
+        return JsonResponse({'success': False, 'error': "Choisissez un fichier."}, status=400)
+    try:
+        lignes = _lire_lignes(fichier)
+    except ValueError as e:
+        return JsonResponse({'success': False, 'error': str(e)}, status=400)
+    except Exception:
+        return JsonResponse({'success': False, 'error': "Fichier illisible : vérifiez qu'il s'agit bien d'un fichier Excel ou CSV."}, status=400)
+
+    # Ligne d'en-tête : la première qui contient une colonne quantité
+    debut, cols = None, {}
+    for i, ligne in enumerate(lignes[:20]):
+        cols = _colonnes(ligne)
+        if 'quantite' in cols and ('produit' in cols or 'code' in cols):
+            debut = i + 1
+            break
+    if debut is None:
+        return JsonResponse({'success': False, 'error': (
+            "Colonnes introuvables : le fichier doit avoir une colonne « Produit » (ou « Code-barres ») "
+            "et une colonne « Quantité » sur sa première ligne.")}, status=400)
+
+    produits = list(Produit.objects.all())
+    par_code = {str(p.codebare).strip().lower(): p for p in produits if p.codebare}
+    # Nom comparé sans accents, majuscules, espaces ni ponctuation (« Paracetamol 500 mg » = « Paracétamol 500mg »)
+    par_nom = {}
+    for p in produits:
+        par_nom.setdefault(_normaliser(p.libelle), p)
+
+    trouves, inconnus, ignores = [], [], 0
+    for ligne in lignes[debut:debut + MAX_LIGNES]:
+        valeur = lambda nom: ligne[cols[nom]] if nom in cols and cols[nom] < len(ligne) else None
+        nom = str(valeur('produit') or '').strip()
+        code = str(valeur('code') or '').strip()
+        if code.endswith('.0'):
+            code = code[:-2]  # code-barres lu comme nombre par Excel
+        qte = _quantite(valeur('quantite'))
+        if not nom and not code:
+            continue
+        if qte is None or qte <= 0:
+            ignores += 1
+            continue
+        produit = par_code.get(code.lower()) if code else None
+        produit = produit or (par_nom.get(_normaliser(nom)) if nom else None)
+        if produit is None:
+            inconnus.append({'nom': nom or code, 'code': code, 'quantite': qte})
+            continue
+        trouves.append({
+            'produit_id': produit.id, 'nom': produit.libelle, 'quantite': qte,
+            'prix': int(produit.prixAchat or 0), 'prixEnGros': int(produit.prixEnGros or 0),
+            'prixDetail': int(produit.prixDetail or 0), 'peremption': _mm_aa(produit),
+            'perissable': produit.perissable, 'categorie': produit.categorie_id or 0,
+        })
+    return JsonResponse({'success': True, 'lignes': trouves, 'inconnus': inconnus, 'ignores': ignores})
+
+
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
+def modele_import_reception(request):
+    """Fichier Excel à remplir : tous les produits, colonne Quantité vide."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    classeur = Workbook()
+    feuille = classeur.active
+    feuille.title = 'Réception'
+    feuille.append(['Produit', 'Code-barres', 'Quantité'])
+    for cellule in feuille[1]:
+        cellule.font = Font(bold=True)
+    for p in Produit.objects.order_by('libelle').only('libelle', 'codebare'):
+        feuille.append([p.libelle, p.codebare or '', None])
+    feuille.column_dimensions['A'].width = 45
+    feuille.column_dimensions['B'].width = 18
+    feuille.column_dimensions['C'].width = 12
+    tampon = io.BytesIO()
+    classeur.save(tampon)
+    reponse = HttpResponse(tampon.getvalue(),
+                           content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    reponse['Content-Disposition'] = 'attachment; filename="modele_reception.xlsx"'
+    return reponse

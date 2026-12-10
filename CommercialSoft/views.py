@@ -6184,9 +6184,12 @@ def remise_zero_stock(request):
 def api_produits(request):
     produits = list(Produit.objects.values("id", "codebare", "categorie","libelle", "quantite", "prixAchat", "prixEnGros", "prixDetail", "autrePrix", "date", "datePeremption", "seuil", "commentaire", "quantiteTotal", "special", "quantiteMaxVente"))
     clients = list(Client.objects.values("id", "nom", "telephone", "adresse", "email", "matricule", "pourcentage", "detteMaximale"))
+    from .models import Apporteur
+    apporteurs = list(Apporteur.objects.filter(actif=True).values("id", "nom"))
     return JsonResponse({
         "produits": produits,
         "clients": clients,
+        "apporteurs": apporteurs,
     }, safe=False)
 
 
@@ -6364,6 +6367,15 @@ def _borne_fin_journee(date_str):
     return timezone.make_aware(datetime.combine(_parse_date_vente(date_str) + timedelta(days=1), datetime.min.time()))
 
 
+def _apporteur_de_vente(valeur):
+    """Apporteur choisi à la vente (de l'entreprise courante) ; inconnu = aucun, sans refuser la vente."""
+    from .models import Apporteur
+    try:
+        return Apporteur.objects.filter(pk=int(valeur)).first() if valeur else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _refus_sync_vente(request, id_local, raison):
     """Refus d'une vente synchronisée : la raison est écrite dans le journal
     du serveur (sinon seul « Bad Request » y apparaît)."""
@@ -6466,6 +6478,7 @@ def sync_ventes(request):
                 typePayement=vente.get("typePayement", "Espece"),
                 montantAchat=0,
                 client_uid=id_local,  # Stocke l'ID local du client (si nécessaire pour le suivi
+                apporteur=_apporteur_de_vente(vente.get("apporteur")),
             )
 
             montant_achat = 0
