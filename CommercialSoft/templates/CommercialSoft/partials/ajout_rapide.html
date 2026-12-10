@@ -1,0 +1,111 @@
+{% comment %}
+Bouton « + » des listes déroulantes (widget SelectAjout) : fenêtre d'ajout rapide.
+Le nouvel élément est ajouté à la liste (et sélectionné) sans recharger la page.
+Sans dépendance : fonctionne avec ou sans jQuery / select2 / Bootstrap.
+{% endcomment %}
+<style>
+  /* Le « + » partage l'espace du champ : la mise en page du formulaire ne bouge pas */
+  .champ-ajout { display: flex; align-items: stretch; gap: 4px; width: 100%; }
+  .champ-ajout-liste { flex: 1 1 auto; min-width: 0; }
+  /* Dans un groupe Bootstrap (liste + autre bouton) : partager la ligne, ne pas passer dessous */
+  .input-group:has(> .champ-ajout) { flex-wrap: nowrap; }
+  .input-group > .champ-ajout { flex: 1 1 auto; width: 1%; min-width: 0; }
+  .champ-ajout-liste .select2-container { width: 100% !important; }
+  .btn-ajout-rapide { flex: 0 0 auto; padding: 0 .6rem; font-weight: 700; font-size: 1.1rem; line-height: 1; }
+  #arFond { position: fixed; inset: 0; z-index: 2100; display: flex; align-items: center; justify-content: center;
+            background: rgba(0, 0, 0, .45); font-family: inherit; }
+  #arFond .ar-boite { background: #fff; color: #333; border-radius: 8px; width: min(560px, calc(100% - 24px));
+                      max-height: calc(100vh - 40px); display: flex; flex-direction: column; box-shadow: 0 6px 30px rgba(0,0,0,.3); }
+  #arFond .ar-tete { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #e9ecef; }
+  #arFond .ar-tete h5 { margin: 0; font-size: 1.1rem; }
+  #arFond .ar-fermer { background: none; border: 0; font-size: 1.5rem; line-height: 1; cursor: pointer; color: #666; }
+  #arFond .ar-corps { padding: 14px 16px; overflow-y: auto; }
+  #arFond .ar-champs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 14px; }
+  #arFond .ar-champ label { display: block; font-weight: 600; margin-bottom: 3px; font-size: .9rem; }
+  #arFond .ar-case { display: flex; align-items: center; gap: 6px; }
+  #arFond .ar-case label { display: inline; margin: 0; }
+  #arFond .ar-champ input:not([type=checkbox]), #arFond .ar-champ select, #arFond .ar-champ textarea {
+    width: 100%; padding: .375rem .6rem; border: 1px solid #ced4da; border-radius: 4px; }
+  #arFond .ar-champ input[type=checkbox] { position: static; margin: 0; }
+  #arFond .ar-erreur { color: #dc3545; font-size: .85rem; margin-top: 2px; }
+  #arFond .ar-pied { padding: 10px 16px; border-top: 1px solid #e9ecef; display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+<script>
+(function () {
+  const URL_AJOUT = "{% url 'ajoutRapide' 'MODELE' %}";
+  let fond = null, listeCible = null, modeleCible = null;
+
+  function fermer() { if (fond) fond.remove(); fond = null; }
+
+  function ouvrir(titre, html) {
+    fermer();
+    fond = document.createElement("div");
+    fond.id = "arFond";
+    fond.innerHTML = `<div class="ar-boite" role="dialog" aria-modal="true">
+        <div class="ar-tete"><h5></h5><button type="button" class="ar-fermer" aria-label="Fermer">&times;</button></div>
+        <form class="ar-form" novalidate><div class="ar-corps"></div>
+          <div class="ar-pied"><button type="button" class="btn btn-light ar-annuler">Annuler</button>
+            <button type="submit" class="btn btn-primary">Enregistrer</button></div></form></div>`;
+    fond.querySelector("h5").textContent = titre;
+    fond.querySelector(".ar-corps").innerHTML = html;
+    // Dans une fenêtre Bootstrap déjà ouverte : s'y placer, sinon elle garde le clavier
+    (document.querySelector(".modal.show") || document.body).appendChild(fond);
+    fond.querySelector(".ar-fermer").onclick = fermer;
+    fond.querySelector(".ar-annuler").onclick = fermer;
+    fond.addEventListener("mousedown", (e) => { if (e.target === fond) fermer(); });
+    fond.querySelector(".ar-form").addEventListener("submit", envoyer);
+    const premier = fond.querySelector(".ar-corps input:not([type=hidden]):not([type=checkbox]), .ar-corps select");
+    if (premier) premier.focus();
+  }
+
+  function ajouterALaListe(id, libelle) {
+    // Toutes les listes de ce type sur la page reçoivent le nouvel élément
+    document.querySelectorAll(`select[data-modele-ajout="${modeleCible}"]`).forEach((liste) => {
+      if (!liste.querySelector(`option[value="${id}"]`)) liste.add(new Option(libelle, id));
+    });
+    if (listeCible) {
+      listeCible.value = String(id);
+      listeCible.dispatchEvent(new Event("change", { bubbles: true }));  // select2 et scripts de la page suivent
+    }
+  }
+
+  async function envoyer(e) {
+    e.preventDefault();
+    const formulaire = e.target, bouton = formulaire.querySelector("[type=submit]");
+    bouton.disabled = true;
+    try {
+      const r = await fetch(URL_AJOUT.replace("MODELE", modeleCible), {
+        method: "POST", body: new FormData(formulaire), credentials: "same-origin",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      });
+      const out = await r.json();
+      if (out.success) { ajouterALaListe(out.id, out.libelle); fermer(); return; }
+      if (out.html) { fond.querySelector(".ar-corps").innerHTML = out.html; return; }
+      alert(out.error || "Enregistrement impossible.");
+    } catch (err) {
+      alert("Pas de connexion au serveur : l'ajout n'a pas été enregistré.");
+    } finally {
+      bouton.disabled = false;
+    }
+  }
+
+  document.addEventListener("click", async function (e) {
+    const bouton = e.target.closest && e.target.closest(".btn-ajout-rapide");
+    if (!bouton) return;
+    e.preventDefault();
+    modeleCible = bouton.dataset.ajout;
+    listeCible = bouton.closest(".champ-ajout").querySelector("select");
+    try {
+      const r = await fetch(URL_AJOUT.replace("MODELE", modeleCible), {
+        credentials: "same-origin", headers: { "X-Requested-With": "XMLHttpRequest" },
+      });
+      const out = await r.json();
+      if (!out.success) { alert(out.error || "Ajout impossible."); return; }
+      ouvrir(out.titre, out.html);
+    } catch (err) {
+      alert("Pas de connexion au serveur.");
+    }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && fond) fermer(); });
+})();
+</script>

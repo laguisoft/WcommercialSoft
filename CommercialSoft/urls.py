@@ -4,6 +4,7 @@ from . import views
 from . import views_inventaire
 from . import views_apporteurs
 from . import views_reception_import
+from . import views_ajout_rapide
 
 
 urlpatterns=[
@@ -180,6 +181,7 @@ urlpatterns=[
     path('commerce/inventaire/etat', views.pdf_inventaire,name="etatInventaire"),
     path('commerce/inventaires/', views_inventaire.inventaires_liste, name="inventairesListe"),
     path('commerce/apporteurs/', views_apporteurs.apporteurs, name="apporteurs"),
+    path('commerce/ajout-rapide/<str:modele>/', views_ajout_rapide.ajout_rapide, name="ajoutRapide"),
     path('commerce/apporteurs/<int:pk>/', views_apporteurs.apporteur_detail, name="apporteurDetail"),
     path('commerce/apporteurs/<int:pk>/modifier/', views_apporteurs.apporteur_modifier, name="apporteurModifier"),
     path('commerce/apporteurs/<int:pk>/supprimer/', views_apporteurs.apporteur_supprimer, name="apporteurSupprimer"),

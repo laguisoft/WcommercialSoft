@@ -1,0 +1,18 @@
+<input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">
+{% if form.non_field_errors %}
+  <div class="alert alert-danger py-2">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
+{% endif %}
+<div class="ar-champs">
+  {% for field in form.visible_fields %}
+    <div class="ar-champ{% if field.field.widget.input_type == 'checkbox' %} ar-case{% endif %}">
+      {% if field.field.widget.input_type == 'checkbox' %}
+        {{ field }} <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {% else %}
+        <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} *{% endif %}</label>
+        {{ field }}
+      {% endif %}
+      {% for e in field.errors %}<div class="ar-erreur">{{ e }}</div>{% endfor %}
+    </div>
+  {% endfor %}
+</div>
+{% for field in form.hidden_fields %}{{ field }}{% endfor %}

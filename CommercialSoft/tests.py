@@ -2977,3 +2977,58 @@ class SyncReceptionDecaissementTests(TestCase):
         self.assertEqual((d.montant, d.livraison.client_uid, d.automatique), (5000, "sd-esp", True))
         self.assertIn("Laborex", d.motif)
         self.assertIn("F-12", d.motif)
+
+
+class AjoutRapideTests(TestCase):
+    """Bouton « + » des listes déroulantes : création dans une fenêtre, sans recharger la page."""
+
+    def setUp(self):
+        self.entreprise = Entreprise.objects.create(nom="Boutique Ajout", ville="Conakry")
+        self.user = get_user_model().objects.create_user(username="gest_ajout", password="secret123", entreprise=self.entreprise)
+        self.user.groups.add(Group.objects.get_or_create(name="Gestionnaire")[0])
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="CommercialSoft"))
+        self.client.login(username="gest_ajout", password="secret123")
+
+    def test_bouton_affiche_a_cote_de_la_liste(self):
+        from .forms import DepenseForm
+        html = self.client.get(reverse("ajoutRapide", args=["fournisseur"]))  # charge le tenant courant
+        self.assertEqual(html.status_code, 200)
+        rendu = str(DepenseForm()["categorie"])
+        self.assertIn('class="champ-ajout"', rendu)
+        self.assertIn('data-ajout="categorie_depense"', rendu)
+        self.assertIn('data-modele-ajout="categorie_depense"', rendu)
+
+    def test_creer_un_fournisseur(self):
+        url = reverse("ajoutRapide", args=["fournisseur"])
+        formulaire = self.client.get(url).json()
+        self.assertEqual(formulaire["titre"], "Nouveau fournisseur")
+        self.assertIn('name="ajout-nom"', formulaire["html"])
+        out = self.client.post(url, {"ajout-nom": "Laborex", "ajout-adresse": "Kaloum", "ajout-telephone": "620000000"}).json()
+        self.assertTrue(out["success"], out)
+        f = Fournisseur.all_objects.get(pk=out["id"])
+        self.assertEqual((f.nom, f.entreprise_id, out["libelle"]), ("Laborex", self.entreprise.id, "Laborex"))
+
+    def test_erreurs_et_doublon(self):
+        url = reverse("ajoutRapide", args=["categorie"])
+        vide = self.client.post(url, {"ajout-nom": ""}).json()
+        self.assertFalse(vide["success"])
+        self.assertIn("ar-erreur", vide["html"])
+        self.assertTrue(self.client.post(url, {"ajout-nom": "Antibiotiques"}).json()["success"])
+        doublon = self.client.post(url, {"ajout-nom": "Antibiotiques"}).json()
+        self.assertFalse(doublon["success"])
+        self.assertIn("existe déjà", doublon["html"])
+
+    def test_pas_de_plus_imbrique_dans_la_fenetre(self):
+        html = self.client.get(reverse("ajoutRapide", args=["produit"])).json()["html"]
+        self.assertIn('name="ajout-categorie"', html)
+        self.assertNotIn("btn-ajout-rapide", html)
+        self.assertNotIn('id="idDatePeremption"', html)  # identifiants de la page non repris
+
+    def test_droits(self):
+        caissier = get_user_model().objects.create_user(username="caissier_ajout", password="secret123", entreprise=self.entreprise)
+        caissier.groups.add(Group.objects.get_or_create(name="Utilisateur")[0])
+        self.client.login(username="caissier_ajout", password="secret123")
+        r = self.client.post(reverse("ajoutRapide", args=["fournisseur"]), {"ajout-nom": "X"})
+        self.assertEqual(r.status_code, 403)
+        self.assertFalse(Fournisseur.all_objects.filter(nom="X").exists())
+        self.assertEqual(self.client.get(reverse("ajoutRapide", args=["inconnu"])).status_code, 404)

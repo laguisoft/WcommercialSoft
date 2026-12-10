@@ -23,6 +23,30 @@ class LoginForm(forms.Form):
     )
 
 
+class SelectAjout(forms.Select):
+    """Liste déroulante avec un petit bouton « + » collé à droite, dans le même espace :
+    il ouvre une fenêtre pour créer un nouvel élément, ajouté à la liste sans recharger
+    la page (voir partials/ajout_rapide.html et views_ajout_rapide.py)."""
+
+    def __init__(self, modele, attrs=None, choices=()):
+        self.modele = modele
+        attrs = dict(attrs or {})
+        attrs['data-modele-ajout'] = modele
+        super().__init__(attrs, choices)
+
+    def render(self, name, value, attrs=None, renderer=None):
+        from django.utils.html import format_html
+        from django.utils.safestring import mark_safe
+        html = super().render(name, value, attrs, renderer)
+        if not self.modele or getattr(self, 'sans_bouton', False):
+            return html
+        return format_html(
+            '<div class="champ-ajout"><div class="champ-ajout-liste">{}</div>'
+            '<button type="button" class="btn btn-outline-primary btn-ajout-rapide" data-ajout="{}" '
+            'title="Ajouter un nouvel élément" aria-label="Ajouter">+</button></div>',
+            mark_safe(html), self.modele)
+
+
 # Formulaire pour le modèle fournisseur
 class FournisseurForm(forms.ModelForm):
     class Meta:
@@ -54,7 +78,7 @@ class ProduitForm(forms.ModelForm):
         # instanciation du formulaire pendant une requête.
         queryset=Categorie.objects.none(),
         required=False,
-        widget=forms.Select(attrs={'class': 'form-control bootstrap4'}),
+        widget=SelectAjout('categorie', attrs={'class': 'form-control bootstrap4'}),
     )
 
     class Meta:
@@ -88,7 +112,7 @@ class LivraisonForm(forms.ModelForm):
         # Le vrai queryset (tenant-scopé) est assigné dans __init__, à chaque
         # instanciation du formulaire pendant une requête.
         queryset=Fournisseur.objects.none(),
-        widget=forms.Select(attrs={'class': 'form-control select2bs4'}),
+        widget=SelectAjout('fournisseur', attrs={'class': 'form-control select2bs4'}),
     )
 
     class Meta:
@@ -116,7 +140,7 @@ class LivraisonProduitForm(forms.ModelForm):
         # Le vrai queryset (tenant-scopé) est assigné dans __init__, à chaque
         # instanciation du formulaire pendant une requête.
         queryset=Produit.objects.none(),
-        widget=forms.Select(attrs={'class': 'form-control select2bs4', "id":"idProduit"}),
+        widget=SelectAjout('produit', attrs={'class': 'form-control select2bs4', "id":"idProduit"}),
     )
 
     class Meta:
@@ -193,7 +217,7 @@ class CommandeProduitForm(forms.ModelForm):
         # Le vrai queryset (tenant-scopé) est assigné dans __init__, à chaque
         # instanciation du formulaire pendant une requête.
         queryset=Produit.objects.none(),
-        widget=forms.Select(attrs={'class': 'form-control select2bs4', "id":"idProduit"}),
+        widget=SelectAjout('produit', attrs={'class': 'form-control select2bs4', "id":"idProduit"}),
     )
 
     class Meta:
@@ -242,7 +266,7 @@ class DepenseForm(forms.ModelForm):
         # Le vrai queryset (tenant-scopé) est assigné dans __init__, à chaque
         # instanciation du formulaire pendant une requête.
         queryset=Categorie_Depense.objects.none(),
-        widget=forms.Select(attrs={'class': 'form-control select2bs4', 'id':'idCategorie'}),
+        widget=SelectAjout('categorie_depense', attrs={'class': 'form-control select2bs4', 'id':'idCategorie'}),
     )
 
     class Meta:
@@ -286,7 +310,7 @@ class DecaissementForm(forms.ModelForm):
         # Le vrai queryset (tenant-scopé) est assigné dans __init__, à chaque
         # instanciation du formulaire pendant une requête.
         queryset=Categorie_Decaissement.objects.none(),
-        widget=forms.Select(attrs={'class': 'form-control select2bs4', 'id':'idCategorie'}),
+        widget=SelectAjout('categorie_decaissement', attrs={'class': 'form-control select2bs4', 'id':'idCategorie'}),
     )
 
     class Meta:
@@ -314,7 +338,7 @@ class VersementClientForm(forms.ModelForm):
         # Le vrai queryset (tenant-scopé) est assigné dans __init__, à chaque
         # instanciation du formulaire pendant une requête.
         queryset=Client.objects.none(),
-        widget=forms.Select(attrs={'class': 'form-control select2bs4', "id":"idClient"}),
+        widget=SelectAjout('client', attrs={'class': 'form-control select2bs4', "id":"idClient"}),
     )
 
     class Meta:
@@ -368,7 +392,7 @@ class detteClientForm(forms.ModelForm):
         # Le vrai queryset (tenant-scopé) est assigné dans __init__, à chaque
         # instanciation du formulaire pendant une requête.
         queryset=Client.objects.none(),
-        widget=forms.Select(attrs={'class': "form-control select2bs4", "id":"idClient"}),
+        widget=SelectAjout('client', attrs={'class': "form-control select2bs4", "id":"idClient"}),
     )
 
     class Meta:
@@ -398,7 +422,7 @@ class clientForm(forms.ModelForm):
         # Le vrai queryset (tenant-scopé) est assigné dans __init__, à chaque
         # instanciation du formulaire pendant une requête.
         queryset=Societe.objects.none(),
-        widget=forms.Select(attrs={'class': 'form-control select2bs4', "id": "idClient"}),
+        widget=SelectAjout('societe', attrs={'class': 'form-control select2bs4', "id": "idClient"}),
     )
 
     class Meta:
@@ -443,7 +467,7 @@ class VersementFournisseurForm(forms.ModelForm):
         # Le vrai queryset (tenant-scopé) est assigné dans __init__, à chaque
         # instanciation du formulaire pendant une requête.
         queryset=Fournisseur.objects.none(),
-        widget=forms.Select(attrs={'class': 'form-control select2bs4', "id":"idFournisseur"}),
+        widget=SelectAjout('fournisseur', attrs={'class': 'form-control select2bs4', "id":"idFournisseur"}),
     )
 
     class Meta:
@@ -469,7 +493,7 @@ class DetteFournisseurForm(forms.ModelForm):
         # Le vrai queryset (tenant-scopé) est assigné dans __init__, à chaque
         # instanciation du formulaire pendant une requête.
         queryset=Fournisseur.objects.none(),
-        widget=forms.Select(attrs={'class': 'form-control select2bs4', "id":"idFournisseur"}),
+        widget=SelectAjout('fournisseur', attrs={'class': 'form-control select2bs4', "id":"idFournisseur"}),
     )
 
     class Meta:
