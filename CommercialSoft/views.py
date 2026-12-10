@@ -3337,11 +3337,10 @@ def argent_disponible_patron(entreprise=None):
     }
 
 
-@login_required
-@user_passes_test(est_administrateur)
+@superadmin_required
 @require_POST
 def parametre_tresorerie(request):
-    """L'administrateur règle le début du suivi de l'argent du patron et le solde de départ."""
+    """Le super-administrateur règle le début du suivi de l'argent du patron et le solde de départ."""
     from datetime import date as _date
     entreprise = request.entreprise
     try:
@@ -5296,7 +5295,7 @@ def pdf_etat_reception_produit(request):
 
 
 @login_required
-@user_passes_test(est_administrateur)
+@user_passes_test(lambda u: u.is_superuser or est_administrateur(u))
 def caisse(request):
     # solde fournisseur
     dette_fournisseur = DetteFournisseur.objects.aggregate(total=Sum('montant'))['total'] or 0
