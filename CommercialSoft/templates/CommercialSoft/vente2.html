@@ -1149,6 +1149,8 @@ function imprimerRecuLocal(venteData, boutique) {
           </tr>
         </table>
         ${venteData.typePayement === "Pret" && venteData.clientNom ? `<h3 style="padding:4px 0;">Client : ${venteData.clientNom}</h3>` : ""}
+        ${boutique && boutique.nomClientSimple ? `<h3 style="padding:4px 0;">Client : ${$('<div>').text(boutique.nomClientSimple).html()}</h3>` : ""}
+        ${boutique && boutique.telClient ? `<h3 style="padding:2px 0;">Tél : ${$('<div>').text(boutique.telClient).html()}</h3>` : ""}
 
         <h2 style="text-align: center; padding: 15px">Liste des produits</h2>
 
@@ -1295,6 +1297,14 @@ async function proforma() {
 
   
   // 💬 Boîte SweetAlert2
+  // Nom et téléphone retenus pendant la saisie : une fois la fenêtre fermée,
+  // ses champs peuvent avoir disparu de la page (valeurs vides sur la facture)
+  let nomClient = "", telClient = "";
+  const retenirSaisie = (e) => {
+    if (e.target.id === "nomClient") nomClient = e.target.value.trim();
+    if (e.target.id === "telClient") telClient = e.target.value.trim();
+  };
+  document.addEventListener("input", retenirSaisie);
  const result = await Swal.fire({
     title: "Choisissez le type de facture",
     text: "Souhaitez-vous imprimer le reçu en format ticket ou A4 ?",
@@ -1310,9 +1320,7 @@ async function proforma() {
 
 
 
-// Récupérer la valeur du champ
-const nomClient = document.getElementById("nomClient").value;
-const telClient = document.getElementById("telClient").value;
+  document.removeEventListener("input", retenirSaisie);
 
 // Récupérer le bouton choisi
 let choix = "";
