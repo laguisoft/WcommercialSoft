@@ -2803,3 +2803,56 @@ class SyncLivraisonEnLotsTests(TestCase):
         self.assertEqual(riz.datePeremption, datetime.date(2027, 3, 15))  # même mois : jour exact gardé
         self.assertEqual((huile.quantite, huile.categorie_id, huile.datePeremption), (4, cat.id, datetime.date(2028, 11, 1)))
         self.assertEqual(LivraisonProduit.all_objects.filter(livraison__client_uid="lots-1").count(), 3)
+
+
+class FactureExcelVersReceptionTests(TestCase):
+    """Facture d'une entreprise exportée en Excel puis importée dans la réception
+    d'une autre entreprise cliente qui utilise aussi l'application."""
+
+    def test_export_puis_import_chez_le_client(self):
+        import datetime
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from openpyxl import load_workbook
+        import io
+        User = get_user_model()
+        grossiste = Entreprise.objects.create(nom="Grossiste", ville="Conakry")
+        pharmacie = Entreprise.objects.create(nom="Pharmacie cliente", ville="Kindia")
+        vendeur = User.objects.create_user(username="vendeur_gros", password="secret123", entreprise=grossiste)
+        vendeur.user_permissions.add(*Permission.objects.filter(codename="view_commande"))
+        acheteur = User.objects.create_user(username="gest_pharma", password="secret123", entreprise=pharmacie)
+        acheteur.groups.add(Group.objects.get_or_create(name="Gestionnaire")[0])
+        # Chez le grossiste
+        amox = Produit.objects.create(entreprise=grossiste, libelle="Amoxicilline 1g", codebare="3400001", quantite=99,
+                                      prixAchat=3000, prixEnGros=3500, prixDetail=4000, datePeremption=datetime.date(2028, 5, 20))
+        smecta = Produit.objects.create(entreprise=grossiste, libelle="Smecta", quantite=99, prixAchat=1, prixEnGros=1, prixDetail=1)
+        vente = Commande.all_objects.create(entreprise=grossiste, user=vendeur, montant=0, remise=500, montantAchat=0)
+        CommandeProduit.all_objects.create(entreprise=grossiste, commande=vente, produit=amox, quantite=10, prix=3500)
+        CommandeProduit.all_objects.create(entreprise=grossiste, commande=vente, produit=smecta, quantite=4, prix=900)
+        self.client.login(username="vendeur_gros", password="secret123")
+        fichier = self.client.get(reverse("factureExcel", args=[vente.id]))
+        self.assertEqual(fichier.status_code, 200)
+        lignes = [[c.value for c in r] for r in load_workbook(io.BytesIO(fichier.content)).active.iter_rows()]
+        self.assertIn(["Amoxicilline 1g", "3400001", 10, 3500, "05/28", 35000], lignes)
+        # Chez la pharmacie cliente : même code-barres, autre nom ; pas de Smecta
+        Produit.objects.create(entreprise=pharmacie, libelle="AMOXICILLINE 1 G", codebare="3400001", quantite=0,
+                               prixAchat=1, prixEnGros=1, prixDetail=5000, datePeremption=datetime.date(2026, 1, 1))
+        self.client.login(username="gest_pharma", password="secret123")
+        out = self.client.post(reverse("api_import_reception"),
+                               {"fichier": SimpleUploadedFile("facture.xlsx", fichier.content)}).json()
+        self.assertTrue(out["success"], out)
+        self.assertEqual(len(out["lignes"]), 1)
+        l = out["lignes"][0]
+        self.assertEqual((l["nom"], l["quantite"], l["prix"], l["peremption"], l["prixDetail"]),
+                         ("AMOXICILLINE 1 G", 10, 3500, "05/28", 5000))
+        self.assertEqual([i["nom"] for i in out["inconnus"]], ["Smecta"])
+        self.assertEqual(out["ignores"], 0)  # lignes de total ignorées sans être signalées
+
+    def test_autre_entreprise_ne_peut_pas_exporter(self):
+        grossiste = Entreprise.objects.create(nom="Grossiste 2", ville="Conakry")
+        autre = Entreprise.objects.create(nom="Autre 2", ville="Kindia")
+        vendeur = get_user_model().objects.create_user(username="v2", password="secret123", entreprise=grossiste)
+        curieux = get_user_model().objects.create_user(username="c2", password="secret123", entreprise=autre)
+        curieux.user_permissions.add(*Permission.objects.filter(codename="view_commande"))
+        vente = Commande.all_objects.create(entreprise=grossiste, user=vendeur, montant=0, montantAchat=0)
+        self.client.login(username="c2", password="secret123")
+        self.assertEqual(self.client.get(reverse("factureExcel", args=[vente.id])).status_code, 404)

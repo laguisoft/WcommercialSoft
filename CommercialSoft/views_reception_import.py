@@ -11,11 +11,12 @@ import io
 import json
 import unicodedata
 
-from django.contrib.auth.decorators import login_required, user_passes_test
+from django.contrib.auth.decorators import login_required, permission_required, user_passes_test
+from django.shortcuts import get_object_or_404
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.http import require_POST
 
-from .models import Produit
+from .models import Commande, CommandeProduit, Produit
 from .views import est_admin_ou_gestionnaire
 
 # En-têtes reconnues (sans accents, en minuscules, sans espaces ni tirets)
@@ -23,6 +24,9 @@ ENTETES = {
     'produit': {'produit', 'produits', 'libelle', 'designation', 'nom', 'article', 'nomproduit'},
     'code': {'code', 'codebarre', 'codebarres', 'codebare', 'cb', 'ean', 'reference', 'ref'},
     'quantite': {'quantite', 'qte', 'qt', 'quantites', 'nombre', 'nb'},
+    # Facultatives : si le fichier les donne, elles remplacent les valeurs de la fiche produit
+    'prix': {'prixdachat', 'prixachat', 'pa', 'prix', 'prixunitaire', 'pu'},
+    'peremption': {'peremption', 'dateperemption', 'datedeperemption', 'exp', 'expiration', 'dlc'},
 }
 
 
@@ -69,6 +73,24 @@ def _quantite(valeur):
         return int(float(str(valeur).replace(' ', '').replace(' ', '').replace(',', '.')))
     except ValueError:
         return None
+
+
+def _peremption_fichier(valeur):
+    """MM/AA depuis une cellule : « 03/27 », « 03/2027 », « 2027-03-15 » ou une date Excel ; '' sinon."""
+    import datetime
+    import re
+    if valeur is None or str(valeur).strip() == '':
+        return ''
+    if isinstance(valeur, (datetime.date, datetime.datetime)):
+        return valeur.strftime('%m/%y')
+    texte = str(valeur).strip()
+    m = re.fullmatch(r'(\d{1,2})[/.-](\d{2}|\d{4})', texte)
+    if m and 1 <= int(m.group(1)) <= 12:
+        return f"{int(m.group(1)):02d}/{m.group(2)[-2:]}"
+    m = re.match(r'(\d{4})-(\d{2})-\d{2}', texte)
+    if m and 1 <= int(m.group(2)) <= 12:
+        return f"{m.group(2)}/{m.group(1)[2:]}"
+    return ''
 
 
 def _mm_aa(produit):
@@ -140,10 +162,13 @@ def api_import_reception(request):
         if produit.id in trouves:
             trouves[produit.id]['quantite'] += qte
             continue
+        prix_fichier = _quantite(valeur('prix'))
+        per_fichier = _peremption_fichier(valeur('peremption')) if produit.perissable else ''
         trouves[produit.id] = {
             'produit_id': produit.id, 'nom': produit.libelle, 'quantite': qte,
-            'prix': int(produit.prixAchat or 0), 'prixEnGros': int(produit.prixEnGros or 0),
-            'prixDetail': int(produit.prixDetail or 0), 'peremption': _mm_aa(produit),
+            'prix': prix_fichier if prix_fichier and prix_fichier > 0 else int(produit.prixAchat or 0),
+            'prixEnGros': int(produit.prixEnGros or 0),
+            'prixDetail': int(produit.prixDetail or 0), 'peremption': per_fichier or _mm_aa(produit),
             'perissable': produit.perissable, 'categorie': produit.categorie_id or 0,
         }
     progression.terminer(f"{len(trouves)} produit(s) reconnu(s)")
@@ -206,4 +231,49 @@ def inconnus_import_excel(request):
     reponse = HttpResponse(tampon.getvalue(),
                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     reponse['Content-Disposition'] = 'attachment; filename="produits_introuvables.xlsx"'
+    return reponse
+
+
+@login_required
+@permission_required('CommercialSoft.view_commande', raise_exception=True)
+def facture_excel(request, commande_id):
+    """Une facture (vente) en Excel, au format de l'import de la réception : le
+    client qui utilise aussi l'application l'importe dans sa réception.
+    Le prix d'achat du client est le prix unitaire de la facture."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    commande = get_object_or_404(Commande, pk=commande_id)
+    lignes = (CommandeProduit.objects.filter(commande=commande)
+              .select_related('produit').order_by('produit__libelle'))
+    classeur = Workbook()
+    feuille = classeur.active
+    feuille.title = f'Facture {commande.pk}'
+    entreprise = getattr(request, 'entreprise', None)
+    feuille.append([f"Facture n° {commande.pk} du {commande.date:%d/%m/%Y}"
+                    + (f" — {entreprise.nom}" if entreprise else "")
+                    + (f" — client : {commande.client.nom}" if commande.client_id else "")])
+    feuille['A1'].font = Font(bold=True)
+    feuille.append([])
+    feuille.append(['Produit', 'Code-barres', 'Quantité', "Prix d'achat", 'Péremption', 'Montant'])
+    for cellule in feuille[3]:
+        cellule.font = Font(bold=True)
+    total = 0
+    for l in lignes:
+        p = l.produit
+        peremption = p.datePeremption.strftime('%m/%y') if p.perissable and p.datePeremption else ''
+        feuille.append([p.libelle, p.codebare or '', l.quantite, l.prix, peremption, l.quantite * l.prix])
+        total += l.quantite * l.prix
+    feuille.append([])
+    # Libellés des totaux hors de la colonne Produit : l'import les ignore sans les signaler
+    feuille.append(['', '', '', '', 'Total', total])
+    if commande.remise:
+        feuille.append(['', '', '', '', 'Remise', commande.remise])
+        feuille.append(['', '', '', '', 'Net à payer', total - commande.remise])
+    for colonne, largeur in zip('ABCDEF', (45, 18, 11, 13, 12, 14)):
+        feuille.column_dimensions[colonne].width = largeur
+    tampon = io.BytesIO()
+    classeur.save(tampon)
+    reponse = HttpResponse(tampon.getvalue(),
+                           content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    reponse['Content-Disposition'] = f'attachment; filename="facture_{commande.pk}.xlsx"'
     return reponse
