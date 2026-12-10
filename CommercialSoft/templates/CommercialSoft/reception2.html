@@ -970,13 +970,41 @@ function afficherInconnusR() {
   const zone = document.getElementById("inconnusImportR");
   if (!inconnusImportR.length) { zone.classList.add("d-none"); zone.innerHTML = ""; return; }
   zone.classList.remove("d-none");
-  zone.innerHTML = `<strong>${inconnusImportR.length} ligne(s) du fichier sans produit correspondant</strong>
-    (cliquez pour chercher le bon produit, puis Ajouter) :<div class="d-flex flex-wrap mt-1" style="gap:6px;">`
+  zone.innerHTML = `<div class="d-flex flex-wrap justify-content-between align-items-center" style="gap:6px;">
+      <span><strong>${inconnusImportR.length} ligne(s) du fichier sans produit correspondant</strong>
+      (cliquez pour chercher le bon produit, puis Ajouter) :</span>
+      <button type="button" class="btn btn-sm btn-success" id="btnInconnusExcelR"><i class="fas fa-file-excel"></i> Télécharger la liste (Excel)</button>
+    </div><div class="d-flex flex-wrap mt-1" style="gap:6px;">`
     + inconnusImportR.slice(0, 300).map((l, i) => `<button type="button" class="btn btn-sm btn-light border btn-inconnuR" data-i="${i}">
         ${echapR(l.nom)} — qté ${l.quantite}</button>`).join("")
     + (inconnusImportR.length > 300 ? `<span class="align-self-center">… et ${inconnusImportR.length - 300} autre(s)</span>` : "")
     + `</div>`;
 }
+
+// Liste des produits introuvables en Excel (même format que l'import : réimportable après création des produits)
+document.addEventListener("click", async function (e) {
+  const bouton = e.target.closest("#btnInconnusExcelR"); if (!bouton) return;
+  e.preventDefault();
+  const donnees = new FormData();
+  donnees.append("lignes", JSON.stringify(inconnusImportR));
+  const csrf = document.querySelector("#LivraisonForm [name=csrfmiddlewaretoken]");
+  bouton.disabled = true;
+  try {
+    const r = await fetch("{% url 'inconnusImportExcel' %}", {
+      method: "POST", body: donnees, credentials: "same-origin",
+      headers: { "X-CSRFToken": csrf ? csrf.value : getCookie("csrftoken") },
+    });
+    if (!r.ok) throw new Error(r.status);
+    const lien = document.createElement("a");
+    lien.href = URL.createObjectURL(await r.blob());
+    lien.download = "produits_introuvables.xlsx";
+    document.body.appendChild(lien); lien.click(); lien.remove();
+  } catch (err) {
+    toastr.error("Téléchargement impossible (connexion au serveur ?).");
+  } finally {
+    bouton.disabled = false;
+  }
+});
 
 document.addEventListener("click", function (e) {
   const btn = e.target.closest(".btn-inconnuR"); if (!btn) return;

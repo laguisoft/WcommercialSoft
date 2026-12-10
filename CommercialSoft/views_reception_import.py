@@ -8,6 +8,7 @@ réception est validée comme d'habitude.
 """
 import csv
 import io
+import json
 import unicodedata
 
 from django.contrib.auth.decorators import login_required, user_passes_test
@@ -171,4 +172,38 @@ def modele_import_reception(request):
     reponse = HttpResponse(tampon.getvalue(),
                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     reponse['Content-Disposition'] = 'attachment; filename="modele_reception.xlsx"'
+    return reponse
+
+
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
+@require_POST
+def inconnus_import_excel(request):
+    """Lignes du fichier importé sans produit en base, en Excel (même format que
+    l'import : après création des produits, ce fichier peut être réimporté)."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    try:
+        lignes = json.loads(request.POST.get('lignes') or '[]')
+    except ValueError:
+        lignes = []
+    classeur = Workbook()
+    feuille = classeur.active
+    feuille.title = 'Produits introuvables'
+    feuille.append(['Produit', 'Code-barres', 'Quantité'])
+    for cellule in feuille[1]:
+        cellule.font = Font(bold=True)
+    for l in lignes if isinstance(lignes, list) else []:
+        if isinstance(l, dict):
+            code = str(l.get('code') or '')
+            nom = str(l.get('nom') or '')
+            feuille.append([nom if nom != code else '', code, l.get('quantite')])
+    feuille.column_dimensions['A'].width = 45
+    feuille.column_dimensions['B'].width = 18
+    feuille.column_dimensions['C'].width = 12
+    tampon = io.BytesIO()
+    classeur.save(tampon)
+    reponse = HttpResponse(tampon.getvalue(),
+                           content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    reponse['Content-Disposition'] = 'attachment; filename="produits_introuvables.xlsx"'
     return reponse

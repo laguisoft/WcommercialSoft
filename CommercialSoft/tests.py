@@ -2729,6 +2729,16 @@ class ImportReceptionTests(TestCase):
         out = self._importer("reception.xlsx", tampon.getvalue())
         self.assertEqual([(l["nom"], l["quantite"]) for l in out["lignes"]], [("Amoxicilline 1g", 3)])
 
+    def test_liste_des_introuvables_en_excel(self):
+        import io
+        from openpyxl import load_workbook
+        lignes = [{"nom": "Produit absent", "code": "", "quantite": 7}, {"nom": "999", "code": "999", "quantite": 2}]
+        r = self.client.post(reverse("inconnusImportExcel"), {"lignes": json.dumps(lignes)})
+        self.assertEqual(r.status_code, 200)
+        feuille = load_workbook(io.BytesIO(r.content)).active
+        self.assertEqual([[c.value for c in ligne] for ligne in feuille.iter_rows()],
+                         [["Produit", "Code-barres", "Quantité"], ["Produit absent", None, 7], [None, "999", 2]])
+
     def test_fichier_sans_colonnes(self):
         out = self._importer("x.csv", b"a;b\n1;2\n")
         self.assertFalse(out["success"])

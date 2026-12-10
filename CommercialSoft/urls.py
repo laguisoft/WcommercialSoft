@@ -233,6 +233,7 @@ urlpatterns=[
     path("api/sync/livraisons/", views.api_sync_livraisons, name="api_sync_livraisons"),
     path("api/reception/import/", views_reception_import.api_import_reception, name="api_import_reception"),
     path("reception/modele-import/", views_reception_import.modele_import_reception, name="modeleImportReception"),
+    path("reception/import/introuvables/", views_reception_import.inconnus_import_excel, name="inconnusImportExcel"),
 
     #-- Portail client (commandes a distance, suivi, versements, solde)
     path('portail/', views.portail_accueil, name='portail_accueil'),
