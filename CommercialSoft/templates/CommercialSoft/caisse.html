@@ -147,7 +147,6 @@
 
     {% if user.is_superuser %}
     <div class="card card-outline card-secondary">
-      <div class="card-header"><h3 class="card-title">Suivi de l'argent du patron (Espèce/Banque) — réservé au super-administrateur</h3></div>
       <form method="post" action="{% url 'parametreTresorerie' %}">
         {% csrf_token %}
         <div class="card-body">
