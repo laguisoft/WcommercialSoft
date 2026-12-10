@@ -1,0 +1,107 @@
+{% extends "CommercialSoft/starter-page.html" %}
+{% load static %}
+
+{% block css %}
+    <link rel="stylesheet" href="{% static 'autre/plugins/fontawesome-free/css/all.min.css' %}">
+    <link rel="stylesheet" href="{% static 'autre/dist/css/adminlte.min.css' %}">
+{% endblock %}
+
+{% block corp %}
+<section class="content pt-0">
+  <div class="container-fluid">
+    {% for message in messages %}
+      <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} text-center">{{ message }}</div>
+    {% endfor %}
+
+    <div class="card card-primary">
+      <div class="card-header"><h3 class="card-title">Nouvel apporteur de clients</h3></div>
+      <form method="post">
+        {% csrf_token %}
+        <div class="card-body">
+          <div class="row">
+            <div class="col-md-4"><div class="form-group">
+              <label for="nom">Nom</label>
+              <input type="text" name="nom" id="nom" class="form-control" maxlength="100" required placeholder="Ex. : Dr Camara (clinique du port)">
+            </div></div>
+            <div class="col-md-3"><div class="form-group">
+              <label for="telephone">Téléphone</label>
+              <input type="text" name="telephone" id="telephone" class="form-control" maxlength="30">
+            </div></div>
+            <div class="col-md-3"><div class="form-group">
+              <label for="commentaire">Commentaire</label>
+              <input type="text" name="commentaire" id="commentaire" class="form-control" maxlength="200">
+            </div></div>
+            <div class="col-md-2 d-flex align-items-end"><div class="form-group w-100">
+              <button type="submit" class="btn btn-primary w-100"><i class="fas fa-plus"></i> Ajouter</button>
+            </div></div>
+          </div>
+          <p class="text-muted mb-0">
+            À la vente, l'apporteur se choisit dans le petit champ « Réf. » en bas de la page, à côté du commentaire.
+          </p>
+        </div>
+      </form>
+    </div>
+
+    <form method="get" class="row g-2 align-items-end mb-3">
+      <div class="col-sm-4 col-md-3">
+        <label for="date_debut" class="form-label mb-0">Du</label>
+        <input type="date" name="date_debut" id="date_debut" class="form-control" value="{{ debut }}">
+      </div>
+      <div class="col-sm-4 col-md-3">
+        <label for="date_fin" class="form-label mb-0">Au</label>
+        <input type="date" name="date_fin" id="date_fin" class="form-control" value="{{ fin }}">
+      </div>
+      <div class="col-auto"><button type="submit" class="btn btn-secondary"><i class="fas fa-search"></i> Afficher</button></div>
+    </form>
+
+    <div class="card card-primary">
+      <div class="card-header"><h3 class="card-title">Qui envoie le plus de clients ?</h3></div>
+      <div class="card-body p-0 table-responsive">
+        <table class="table table-bordered table-hover table-striped table-sm mb-0">
+          <thead>
+            <tr>
+              <th class="text-center" style="width:40px">Rang</th><th>Apporteur</th><th>Téléphone</th>
+              <th class="text-center">Ventes</th><th class="text-end">Montant des ventes</th><th class="text-center">Part</th>
+              <th class="text-center">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for a in apporteurs %}
+              <tr{% if not a.actif %} class="text-muted"{% endif %}>
+                <td class="text-center">{% if a.nb_ventes %}{{ forloop.counter }}{% endif %}</td>
+                <td>{{ a.nom }}{% if not a.actif %} <span class="badge bg-secondary">désactivé</span>{% endif %}
+                  {% if a.commentaire %}<br><small class="text-muted">{{ a.commentaire }}</small>{% endif %}</td>
+                <td>{{ a.telephone }}</td>
+                <td class="text-center">{{ a.nb_ventes }}</td>
+                <td class="text-end">{{ a.montant|default:0|floatformat:"0g" }}</td>
+                <td class="text-center">{{ a.part }} %</td>
+                <td class="text-center text-nowrap">
+                  <a href="{% url 'apporteurDetail' a.pk %}?date_debut={{ debut }}&date_fin={{ fin }}" class="btn btn-sm btn-info" title="Ventes"><i class="fas fa-list"></i></a>
+                  <a href="{% url 'apporteurModifier' a.pk %}" class="btn btn-sm btn-warning" title="Modifier"><i class="fas fa-edit"></i></a>
+                  <form method="post" action="{% url 'apporteurSupprimer' a.pk %}" class="d-inline"
+                        onsubmit="return confirm('Supprimer « {{ a.nom|escapejs }} » ? S\'il a des ventes, il sera seulement désactivé.');">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm btn-danger" title="Supprimer"><i class="fas fa-trash"></i></button>
+                  </form>
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="7" class="text-center text-muted">Aucun apporteur pour l'instant.</td></tr>
+            {% endfor %}
+          </tbody>
+          {% if apporteurs %}
+          <tfoot>
+            <tr class="fw-bold">
+              <td colspan="3" class="text-end">Total</td>
+              <td class="text-center">{{ total_ventes }}</td>
+              <td class="text-end">{{ total|floatformat:"0g" }}</td>
+              <td colspan="2"></td>
+            </tr>
+          </tfoot>
+          {% endif %}
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

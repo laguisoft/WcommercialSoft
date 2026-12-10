@@ -199,6 +199,19 @@
           <div class="card-header">
             <h3 class="card-title">Liste des produits</h3>
           </div>
+          <div class="card-body pb-0">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2" style="gap:8px;">
+              <label for="fichierImportR" class="mb-0 fw-bold font-weight-bold">Importer un fichier :</label>
+              <input type="file" id="fichierImportR" accept=".xlsx,.xlsm,.csv,.txt" class="form-control form-control-sm" style="max-width:300px;">
+              <button type="button" class="btn btn-sm btn-primary" id="btnImporterR"><i class="fas fa-file-import"></i> Importer</button>
+              <a href="{% url 'modeleImportReception' %}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-file-excel"></i> Modèle Excel (tous les produits)</a>
+              <small class="text-muted w-100">
+                Excel ou CSV avec une colonne « Produit » (ou « Code-barres ») et une colonne « Quantité ».
+                Les prix et la péremption sont repris de la fiche du produit : modifiez-les dans le tableau si la facture est différente.
+              </small>
+            </div>
+            <div id="inconnusImportR" class="alert alert-warning py-2 d-none"></div>
+          </div>
           <div class="card-body p-0">
             <table class="table table-bordered table-hover table-striped table-sm mb-0" id="tableReception">
               <thead>
@@ -211,7 +224,7 @@
                   <th class="text-center">Péremption</th>
                   <th class="text-center">Prix en gros</th>
                   <th class="text-center">Prix vente</th>
-                  <th class="text-center" style="width:40px">#</th>
+                  <th class="text-center" style="width:80px">#</th>
                 </tr>
               </thead>
               <tbody id="livraison-produits"></tbody>
@@ -370,6 +383,7 @@ document.addEventListener("keydown", function (e) {
   if (e.key !== "Enter") return;
   if (window.Swal && Swal.isVisible()) return;  // Entrée appartient à la fenêtre d'avertissement
   e.preventDefault();
+  if (e.target.classList && e.target.classList.contains("champR")) { e.target.blur(); return; }  // case du tableau : valide la saisie
   const items = sugR.getElementsByTagName("li");
 
   if (currentFocusR > -1 && items[currentFocusR]) {
@@ -697,16 +711,22 @@ function afficherPanierR() {
     const m = montantLigne(item.quantite, item.prix);
     const tr = document.createElement("tr");
     tr.setAttribute("data-index", idx);
+    const perimee = peremptionDepassee(item.peremption);
     tr.innerHTML = `
       <td class="text-center">${num}</td>
-      <td>${item.nom}</td>
-      <td class="text-center"><input type="number" class="form-control form-control-sm text-center qteR" value="${item.quantite}" min="1"></td>
-      <td class="text-center">${Number(item.prix).toLocaleString('fr-FR')}</td>
-      <td class="text-center">${m.toLocaleString('fr-FR')}</td>
-      <td class="text-center">${item.peremption || ""}</td>
-      <td class="text-center">${Number(item.prixEnGros||0).toLocaleString('fr-FR')}</td>
-      <td class="text-center">${Number(item.prixDetail||0).toLocaleString('fr-FR')}</td>
-      <td class="text-center"><button class="btn btn-sm btn-danger btn-removeR"><i class="fas fa-trash"></i></button></td>`;
+      <td>${$('<div>').text(item.nom).html()}</td>
+      <td class="text-center"><input type="number" class="form-control form-control-sm text-center champR" data-champ="quantite" value="${item.quantite}" min="1" style="min-width:70px"></td>
+      <td class="text-center"><input type="number" class="form-control form-control-sm text-center champR" data-champ="prix" value="${item.prix}" min="0" style="min-width:90px"></td>
+      <td class="text-center montantR">${m.toLocaleString('fr-FR')}</td>
+      <td class="text-center"><input type="text" class="form-control form-control-sm text-center champR ${perimee ? 'is-invalid text-danger' : ''}" data-champ="peremption"
+            value="${item.peremption || ""}" maxlength="5" placeholder="MM/AA" inputmode="numeric" style="min-width:75px"
+            title="${perimee ? 'Date de péremption dépassée' : ''}"></td>
+      <td class="text-center"><input type="number" class="form-control form-control-sm text-center champR" data-champ="prixEnGros" value="${item.prixEnGros || 0}" min="0" style="min-width:90px"></td>
+      <td class="text-center"><input type="number" class="form-control form-control-sm text-center champR" data-champ="prixDetail" value="${item.prixDetail || 0}" min="0" style="min-width:90px"></td>
+      <td class="text-center text-nowrap">
+        <button class="btn btn-sm btn-warning btn-editR" title="Changer de produit ou modifier dans le formulaire"><i class="fas fa-edit"></i></button>
+        <button class="btn btn-sm btn-danger btn-removeR" title="Retirer"><i class="fas fa-trash"></i></button>
+      </td>`;
     tbody.appendChild(tr);
     num++;
   });
@@ -727,13 +747,49 @@ function mettreAJourTotalR() {
 }
 
 document.addEventListener("input", function(e){
-  if (!e.target.classList.contains("qteR")) return;
+  if (!e.target.classList.contains("champR")) return;
   const tr = e.target.closest("tr");
   const idx = parseInt(tr.dataset.index);
-  let q = parseInt(e.target.value || "1"); if (q<=0) q=1;
-  panierR[idx].quantite = q;
-  tr.children[4].textContent = montantLigne(q, panierR[idx].prix).toLocaleString('fr-FR');
-  mettreAJourTotalR();
+  const champ = e.target.dataset.champ;
+  if (champ === "peremption") {
+    let v = e.target.value.replace(/\D/g, "").slice(0, 4);
+    if (v.length >= 2) {
+      const mm = Math.min(Math.max(parseInt(v.slice(0, 2), 10) || 1, 1), 12);
+      v = String(mm).padStart(2, "0") + (v.length > 2 ? "/" + v.slice(2) : "");
+    }
+    e.target.value = v;
+    panierR[idx].peremption = v;
+    const perimee = peremptionDepassee(v);
+    e.target.classList.toggle("is-invalid", perimee);
+    e.target.classList.toggle("text-danger", perimee);
+    e.target.title = perimee ? "Date de péremption dépassée" : "";
+  } else {
+    let n = parseInt(e.target.value || "0", 10);
+    if (isNaN(n) || n < 0) n = 0;
+    if (champ === "quantite" && n < 1) n = 1;
+    panierR[idx][champ] = n;
+    tr.querySelector(".montantR").textContent = montantLigne(panierR[idx].quantite, panierR[idx].prix).toLocaleString('fr-FR');
+    mettreAJourTotalR();
+  }
+  rebuildHiddenFormset();
+});
+
+// Modifier une ligne dans le formulaire du haut (pour changer de produit, de catégorie...)
+document.addEventListener("click", function(e){
+  const btn = e.target.closest(".btn-editR"); if (!btn) return;
+  e.preventDefault();
+  const idx = parseInt(btn.closest("tr").dataset.index);
+  const item = panierR[idx];
+  const p = produitsCache.find(x => x.id === item.produit_id) || { id: item.produit_id, libelle: item.nom };
+  remplirInfosProduit(p);
+  quantiteR.value = item.quantite;
+  prixAchatR.value = item.prix;
+  prixEnGrosR.value = item.prixEnGros;
+  prixDetailR.value = item.prixDetail;
+  peremptionR.value = item.peremption || "";
+  panierR.splice(idx, 1); rebuildHiddenFormset(); afficherPanierR();
+  toastr.info("Ligne remise dans le formulaire : corrigez-la (ou choisissez un autre produit) puis cliquez sur Ajouter.");
+  inputR.focus(); inputR.select();
 });
 document.addEventListener("click", function(e){
   const btn = e.target.closest(".btn-removeR"); if (!btn) return;
@@ -764,6 +820,24 @@ document.getElementById("btnValiderReception").addEventListener("click", async f
   const fournisseur = parseInt(fournisseurEl && fournisseurEl.value || "0");
   if (!fournisseur) { toastr.error("Veuillez sélectionner un fournisseur."); return; }
 
+  const malFormees = panierR.filter(it => it.peremption && !/^(0[1-9]|1[0-2])\/\d{2}$/.test(it.peremption));
+  if (malFormees.length) {
+    Swal.fire({ icon: "warning", title: "Date de péremption incorrecte",
+                html: "Format attendu MM/AA pour :<br><b>" + malFormees.map(it => $('<div>').text(it.nom).html()).join("<br>") + "</b>" });
+    return;
+  }
+  const perimees = panierR.filter(it => peremptionDepassee(it.peremption));
+  if (perimees.length) {
+    const r = await Swal.fire({
+      icon: "warning", title: "Date de péremption dépassée",
+      html: "Ces produits ont une date de péremption déjà passée :<br><b>"
+            + perimees.map(it => $('<div>').text(it.nom).html() + " (" + it.peremption + ")").join("<br>")
+            + "</b><br>Valider la facture quand même ?",
+      showCancelButton: true, confirmButtonText: "Valider quand même", cancelButtonText: "Corriger", focusCancel: true,
+    });
+    if (!(r.value || r.isConfirmed)) return;
+  }
+
   const total = parseInt((montantTotalEl.value||"0").toString().replace(/\s/g,'')) || 0;
   const livraisonData = {
     id_local: (typeof _idLocalUnique === "function") ? _idLocalUnique() : (Date.now() + "_" + Math.floor(Math.random() * 100000) + "_" + Math.floor(Math.random() * 100000)), // repli local si offline-core.js pas encore charge/mis a jour
@@ -785,6 +859,67 @@ document.getElementById("btnValiderReception").addEventListener("click", async f
 
   panierR = []; afficherPanierR(); rebuildHiddenFormset(); montantTotalEl.value = 0; inputR.focus();
   toastr.success("✅ Facture enregistrée localement !");
+});
+
+/* ---------- Import d'un fichier (Excel / CSV) ---------- */
+let inconnusImportR = [];
+
+function afficherInconnusR() {
+  const zone = document.getElementById("inconnusImportR");
+  if (!inconnusImportR.length) { zone.classList.add("d-none"); zone.innerHTML = ""; return; }
+  zone.classList.remove("d-none");
+  zone.innerHTML = `<strong>${inconnusImportR.length} ligne(s) du fichier sans produit correspondant</strong>
+    (cliquez pour chercher le bon produit, puis Ajouter) :<div class="d-flex flex-wrap mt-1" style="gap:6px;">`
+    + inconnusImportR.map((l, i) => `<button type="button" class="btn btn-sm btn-light border btn-inconnuR" data-i="${i}">
+        ${$('<div>').text(l.nom).html()} — qté ${l.quantite}</button>`).join("")
+    + `</div>`;
+}
+
+document.addEventListener("click", function (e) {
+  const btn = e.target.closest(".btn-inconnuR"); if (!btn) return;
+  const l = inconnusImportR.splice(parseInt(btn.dataset.i, 10), 1)[0];
+  afficherInconnusR();
+  inputR.value = l.nom;
+  inputR.dispatchEvent(new Event("input"));
+  quantiteR.value = l.quantite;
+  inputR.focus();
+});
+
+document.getElementById("btnImporterR").addEventListener("click", async function () {
+  const fichier = document.getElementById("fichierImportR").files[0];
+  if (!fichier) { toastr.error("Choisissez d'abord un fichier Excel ou CSV."); return; }
+  const donnees = new FormData();
+  donnees.append("fichier", fichier);
+  const jeton = document.querySelector("#LivraisonForm [name=csrfmiddlewaretoken]");
+  let out = null;
+  this.disabled = true;
+  try {
+    const r = await fetch("{% url 'api_import_reception' %}", {
+      method: "POST", body: donnees, credentials: "same-origin",
+      headers: { "X-CSRFToken": jeton ? jeton.value : getCookie("csrftoken") },
+    });
+    out = await r.json().catch(() => null);
+  } catch (err) {
+    out = { success: false, error: "Pas de connexion au serveur : l'import a besoin d'Internet." };
+  } finally {
+    this.disabled = false;
+  }
+  if (!out || !out.success) { Swal.fire({ icon: "error", title: "Import impossible", text: (out && out.error) || "Erreur du serveur." }); return; }
+
+  (out.lignes || []).forEach(l => {
+    const exist = panierR.find(it => it.produit_id === l.produit_id);
+    if (exist) exist.quantite += l.quantite;
+    else panierR.push({ produit_id: l.produit_id, nom: l.nom, quantite: l.quantite, prix: l.prix,
+                        prixEnGros: l.prixEnGros, prixDetail: l.prixDetail, peremption: l.peremption,
+                        categorie: l.categorie });
+  });
+  inconnusImportR = inconnusImportR.concat(out.inconnus || []);
+  rebuildHiddenFormset(); afficherPanierR(); afficherInconnusR();
+  document.getElementById("fichierImportR").value = "";
+  let texte = `${(out.lignes || []).length} ligne(s) du fichier reprise(s) dans le tableau.`;
+  if ((out.inconnus || []).length) texte += ` ${out.inconnus.length} non reconnu(s) : voir l'encadré orange.`;
+  if (out.ignores) texte += ` ${out.ignores} ligne(s) sans quantité ignorée(s).`;
+  Swal.fire({ icon: (out.inconnus || []).length ? "warning" : "success", title: "Import terminé", text: texte });
 });
 
 /* ---------- Synchronisation ---------- */

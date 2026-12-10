@@ -1,0 +1,39 @@
+{% extends "CommercialSoft/starter-page.html" %}
+{% load static %}
+
+{% block css %}
+    <link rel="stylesheet" href="{% static 'autre/plugins/fontawesome-free/css/all.min.css' %}">
+    <link rel="stylesheet" href="{% static 'autre/dist/css/adminlte.min.css' %}">
+{% endblock %}
+
+{% block corp %}
+<section class="content pt-0">
+  <div class="container-fluid">
+    {% for message in messages %}
+      <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} text-center">{{ message }}</div>
+    {% endfor %}
+    <div class="card card-warning col-md-8 offset-md-2 p-0">
+      <div class="card-header"><h3 class="card-title">Modifier l'apporteur</h3></div>
+      <form method="post">
+        {% csrf_token %}
+        <div class="card-body">
+          <div class="form-group mb-2"><label for="nom">Nom</label>
+            <input type="text" name="nom" id="nom" class="form-control" maxlength="100" required value="{{ apporteur.nom }}"></div>
+          <div class="form-group mb-2"><label for="telephone">Téléphone</label>
+            <input type="text" name="telephone" id="telephone" class="form-control" maxlength="30" value="{{ apporteur.telephone }}"></div>
+          <div class="form-group mb-2"><label for="commentaire">Commentaire</label>
+            <input type="text" name="commentaire" id="commentaire" class="form-control" maxlength="200" value="{{ apporteur.commentaire }}"></div>
+          <div class="form-check">
+            <input type="checkbox" class="form-check-input" name="actif" id="actif" {% if apporteur.actif %}checked{% endif %}>
+            <label class="form-check-label" for="actif">Actif (proposé à la vente)</label>
+          </div>
+        </div>
+        <div class="card-footer">
+          <button type="submit" class="btn btn-primary">Enregistrer</button>
+          <a href="{% url 'apporteurs' %}" class="btn btn-light">Annuler</a>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>
+{% endblock %}

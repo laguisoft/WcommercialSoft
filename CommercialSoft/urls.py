@@ -2,6 +2,8 @@ from django.contrib import admin
 from django.urls import path, include
 from . import views
 from . import views_inventaire
+from . import views_apporteurs
+from . import views_reception_import
 
 
 urlpatterns=[
@@ -176,6 +178,10 @@ urlpatterns=[
     path('commerce/inventaire', views.inventaire,name="inventaire"),
     path('commerce/inventaire/etat', views.pdf_inventaire,name="etatInventaire"),
     path('commerce/inventaires/', views_inventaire.inventaires_liste, name="inventairesListe"),
+    path('commerce/apporteurs/', views_apporteurs.apporteurs, name="apporteurs"),
+    path('commerce/apporteurs/<int:pk>/', views_apporteurs.apporteur_detail, name="apporteurDetail"),
+    path('commerce/apporteurs/<int:pk>/modifier/', views_apporteurs.apporteur_modifier, name="apporteurModifier"),
+    path('commerce/apporteurs/<int:pk>/supprimer/', views_apporteurs.apporteur_supprimer, name="apporteurSupprimer"),
     path('commerce/inventaires/<int:pk>/rapport/', views_inventaire.inventaire_rapport, name="inventaireRapport"),
     path('commerce/inventaires/<int:pk>/feuille/', views_inventaire.inventaire_feuille_pdf, name="inventaireFeuillePdf"),
     path('commerce/inventaires/<int:pk>/cloturer/', views_inventaire.inventaire_cloturer, name="inventaireCloturer"),
@@ -224,6 +230,8 @@ urlpatterns=[
 
     path("api/reception/", views.api_reception, name="api_reception"),
     path("api/sync/livraisons/", views.api_sync_livraisons, name="api_sync_livraisons"),
+    path("api/reception/import/", views_reception_import.api_import_reception, name="api_import_reception"),
+    path("reception/modele-import/", views_reception_import.modele_import_reception, name="modeleImportReception"),
 
     #-- Portail client (commandes a distance, suivi, versements, solde)
     path('portail/', views.portail_accueil, name='portail_accueil'),

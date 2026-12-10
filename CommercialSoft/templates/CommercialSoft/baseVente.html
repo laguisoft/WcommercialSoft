@@ -765,7 +765,7 @@ $("#btnExportPDF").on("click", function (event) {
     $("#jsonDataInput").val(JSON.stringify(donnees));
 
     // Soumettre le formulaire
-    $("#formExportPDF").submit();
+    ouvrirPdfFormulaire(document.getElementById("formExportPDF"));
 });
 
 
@@ -953,6 +953,7 @@ $(function() {
 
 {% include "CommercialSoft/includes/modal_nouveau_client.html" %}
 
+{% include "CommercialSoft/partials/partage_pdf.html" %}
 </body>
 
 </html>
