@@ -1773,8 +1773,21 @@ class CircuitArgentCaisseTests(TestCase):
                                  typePayement="Espece", date=datetime.date(2020, 1, 1), client_uid="apphar-liv:1")
         self.assertEqual(self._caisse()['banque'], "550 000")  # 1 000 000 − 400 000 − 50 000
 
+    def test_reglage_reserve_au_super_administrateur(self):
+        r = self.client.post(reverse('parametreTresorerie'), {'date_debut': '2020-01-01', 'solde_depart': '5'})
+        self.assertEqual(r.status_code, 403)
+        self.assertNotContains(self.client.get(reverse('caisse')), "Compter à partir du")
+        self.entreprise.refresh_from_db()
+        self.assertIsNone(self.entreprise.date_debut_tresorerie)
+
     def test_reglage_du_debut_et_du_solde_de_depart(self):
         from django.utils import timezone as tz
+        self.user.is_superuser = True
+        self.user.save()
+        self.client.force_login(self.user)
+        session = self.client.session
+        session['entreprise_id'] = self.entreprise.id  # le super-administrateur choisit l'entreprise
+        session.save()
         demain = tz.localdate() + __import__('datetime').timedelta(days=1)
         r = self.client.post(reverse('parametreTresorerie'), {'date_debut': demain.isoformat(), 'solde_depart': '250000'})
         self.assertRedirects(r, reverse('caisse'), fetch_redirect_response=False)
