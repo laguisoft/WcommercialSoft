@@ -107,7 +107,7 @@
                     {% for liste in listes %}
                       <tr>
                         <td class="text-center">{{liste.id}}</td>
-                        <td>{{liste.motif}}</td>
+                        <td>{{liste.motif}}{% if liste.automatique %} <span class="badge bg-info" title="Créé automatiquement (réception en espèces ou paiement fournisseur)">auto</span>{% endif %}</td>
                         <td class="text-center">{{liste.montant}}</td>
                         <td class="text-center">{{liste.date}}</td>
                         <td class="text-center">{{liste.categorie}}</td>

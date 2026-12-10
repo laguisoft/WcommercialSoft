@@ -753,6 +753,8 @@ def reception_create(request):
                         # ✅ Enregistrer la ligne de livraison
                         livraison_produit.save()
 
+                    from .decaissements_auto import pour_livraison
+                    pour_livraison(livraison, request.user)
                     messages.success(request, "Enregistrement réussi")
                     return redirect('commerce_reception')
 
@@ -968,6 +970,10 @@ def api_sync_livraisons(request):
                     date=liv_date,
                     facture=liv
                 )
+            else:
+                # Payée en espèces : sort de l'argent du patron (décaissement automatique)
+                from .decaissements_auto import pour_livraison
+                pour_livraison(liv, request.user)
 
         return JsonResponse({"success": True, "livraison_id": liv.id})
     except Exception as e:
@@ -1086,9 +1092,24 @@ def reception_create(request):
 @user_passes_test(est_admin_ou_gestionnaire)
 @permission_required('CommercialSoft.delete_livraison')
 def reception_delete(request, pk):
+    from . import decaissements_auto as dauto
     livraison = get_object_or_404(Livraison, pk=pk)
+    lies = dauto.lies_livraison(livraison)
+    if lies.exists() and request.method != 'POST':
+        # Réception payée en espèces : on demande quoi faire de son décaissement
+        return render(request, 'CommercialSoft/confirmation_decaissement.html', {
+            'titre': "Supprimer la réception",
+            'message': f"Supprimer la réception n° {livraison.pk} de {livraison.fournisseur.nom} "
+                       f"({separateur(livraison.montant)} GNF) ?",
+            'nom_choix': 'supprimer_decaissement',
+            'libelle_choix': f"Supprimer aussi le décaissement lié ({separateur(lies.aggregate(t=Sum('montant'))['t'] or 0)} GNF)",
+            'bouton': "Supprimer la réception", 'retour': reverse('produitLivrer'),
+        })
     try:
-        livraison.delete()
+        with transaction.atomic():
+            if dauto.choix_coche(request, 'supprimer_decaissement'):
+                lies.delete()
+            livraison.delete()
         messages.success(request, "livraison supprimée avec succès!")
     except IntegrityError:
         messages.error(request, "Erreur: Cette livraison est liée à d'autres entités et ne peut pas être supprimée.")
@@ -1101,11 +1122,15 @@ def reception_delete(request, pk):
 @user_passes_test(est_admin_ou_gestionnaire)
 @permission_required('CommercialSoft.change_livraison')
 def reception_edit(request, pk):
+    from . import decaissements_auto as dauto
     livraisonP = get_object_or_404(LivraisonProduit, pk=pk)
+    a_un_decaissement = dauto.lies_livraison(livraisonP.livraison).exists()
     if request.method == "POST":
         form = LivraisonProduitForm(request.POST, instance=livraisonP)
         if form.is_valid():
             livraisonP.save()
+            if a_un_decaissement and dauto.choix_coche(request, 'maj_decaissement'):
+                dauto.mettre_a_jour_livraison(livraisonP.livraison, dauto.total_lignes(livraisonP.livraison))
             messages.success(request, "Livraison mise à jour avec succès!")
             return redirect('produitLivrer')
         else:
@@ -1113,7 +1138,11 @@ def reception_edit(request, pk):
     else:
         form = LivraisonProduitForm(instance=livraisonP)
     
-    return render(request, 'CommercialSoft/modification.html', {'form': form})
+    return render(request, 'CommercialSoft/modification.html', {
+        'form': form,
+        'option_decaissement': "Mettre à jour aussi le décaissement lié (nouveau total des lignes de la réception)"
+                               if a_un_decaissement else None,
+    })
 
 
 
@@ -1123,7 +1152,9 @@ def reception_edit(request, pk):
 @permission_required('CommercialSoft.view_livraison')
 @permission_required('CommercialSoft.view_livraisonproduit')
 def detail_reception(request, pk):
+    from . import decaissements_auto as dauto
     livraison = get_object_or_404(Livraison, pk=pk)
+    a_un_decaissement = dauto.lies_livraison(livraison).exists()
 
     if request.method == "POST":
         form = LivraisonProduitForm(request.POST)
@@ -1132,13 +1163,16 @@ def detail_reception(request, pk):
             produit.livraison = livraison
             produit.entreprise = request.entreprise
             produit.save()
+            if a_un_decaissement and dauto.choix_coche(request, 'maj_decaissement'):
+                dauto.mettre_a_jour_livraison(livraison, dauto.total_lignes(livraison))
             return redirect('commerce_detailReception', pk=pk)  # Rediriger après un POST réussi
 
     else:
         form = LivraisonProduitForm()  # Instancier un nouveau formulaire
 
     produits = LivraisonProduit.objects.filter(livraison=livraison)
-    return render(request, 'CommercialSoft/detailProduitLivrer.html', {'listes': produits, 'form': form,'livraison': livraison})
+    return render(request, 'CommercialSoft/detailProduitLivrer.html', {'listes': produits, 'form': form,'livraison': livraison,
+                                                                         'a_un_decaissement': a_un_decaissement})
 
 
 
@@ -1148,7 +1182,21 @@ def detail_reception(request, pk):
 @user_passes_test(est_admin_ou_gestionnaire)
 @permission_required('CommercialSoft.delete_livraisonproduit')
 def produit_livrer_delete(request, pk):
+    from . import decaissements_auto as dauto
     livraisonP = get_object_or_404(LivraisonProduit, pk=pk)
+    livraison = livraisonP.livraison
+    if dauto.lies_livraison(livraison).exists():
+        nouveau = dauto.total_lignes(livraison, sauf=livraisonP.pk)
+        if request.method != 'POST':
+            return render(request, 'CommercialSoft/confirmation_decaissement.html', {
+                'titre': "Retirer un produit de la réception",
+                'message': f"Retirer « {livraisonP.produit.libelle} » de la réception n° {livraison.pk} ?",
+                'nom_choix': 'maj_decaissement',
+                'libelle_choix': f"Mettre à jour le décaissement lié avec le nouveau total des lignes ({separateur(nouveau)} GNF)",
+                'bouton': "Retirer le produit", 'retour': reverse('commerce_detailReception', args=[livraison.pk]),
+            })
+        if dauto.choix_coche(request, 'maj_decaissement'):
+            dauto.mettre_a_jour_livraison(livraison, nouveau)
     try:
         livraisonP.delete()
         messages.success(request, "Produit supprimée avec succès!")
@@ -2572,10 +2620,14 @@ def decaissement_list_create(request):
 
 
 @login_required
-@user_passes_test(est_administrateur)
+@user_passes_test(lambda u: u.is_superuser or est_administrateur(u))
 @permission_required('CommercialSoft.change_decaissement')
 def decaissement_edit(request, pk):
     decaiss = get_object_or_404(Decaissement, pk=pk)
+    from .decaissements_auto import peut_modifier_auto
+    if decaiss.automatique and not peut_modifier_auto(request.user, request.entreprise):
+        messages.error(request, "Ce décaissement a été créé automatiquement : vous n'avez pas le droit de le modifier (réglage du super-administrateur).")
+        return redirect('commerce_decaissement')
     if request.method == "POST":
         form = DecaissementForm(request.POST, instance=decaiss)
         if form.is_valid():
@@ -2642,6 +2694,10 @@ def recherche_decaissement(request):
 @permission_required('CommercialSoft.delete_decaissement')
 def decaissement_delete(request, pk):
     decaiss = get_object_or_404(Decaissement, pk=pk)
+    from .decaissements_auto import peut_modifier_auto
+    if decaiss.automatique and not peut_modifier_auto(request.user, request.entreprise):
+        messages.error(request, "Ce décaissement a été créé automatiquement : vous n'avez pas le droit de le supprimer (réglage du super-administrateur).")
+        return redirect('commerce_decaissement')
     try:
         decaiss.delete()
         messages.success(request, "Decaissement supprimée avec succès!")
@@ -3297,65 +3353,52 @@ def pretClient_delete(request, pk):
 
 
 # examen Views
-def debut_tresorerie(entreprise):
-    """(date de début, solde de départ) du suivi de l'argent du patron."""
-    if entreprise is None:
-        return None, 0
-    debut = getattr(entreprise, 'date_debut_tresorerie', None)
-    if debut is None and getattr(entreprise, 'date_creation', None):
-        debut = timezone.localtime(entreprise.date_creation).date()
-    return debut, getattr(entreprise, 'solde_depart_tresorerie', 0) or 0
-
-
 def argent_disponible_patron(entreprise=None):
     """Argent disponible chez le patron (« Espèce/Banque » de la Caisse) :
-    solde de départ + ce que les caissiers lui ont versé, moins ce qu'il a payé
-    (achats au comptant, paiements fournisseurs) et décaissé, à partir de la
-    date de début du suivi. Un achat à crédit n'y touche pas : il augmente la
-    dette fournisseur. L'historique d'avant (dont les anciennes réceptions
-    importées, toutes « en espèces ») n'est pas compté."""
+    solde de départ + ce que les caissiers lui ont versé − décaissements.
+    Les réceptions en espèces et les paiements fournisseurs y figurent par
+    leur décaissement automatique (supprimable / modifiable) ; l'historique
+    importé de l'ancienne application n'a pas de décaissement et ne compte pas."""
     from tenants.managers import get_current_entreprise
     entreprise = entreprise or get_current_entreprise()
-    debut, solde_depart = debut_tresorerie(entreprise)
+    solde_depart = getattr(entreprise, 'solde_depart_tresorerie', 0) or 0
 
     def somme(qs):
-        if debut:
-            qs = qs.filter(date__gte=debut)
         return qs.aggregate(total=Sum('montant'))['total'] or 0
     versement_gerant = somme(VersementGerant.objects.all())
-    achats_comptant = somme(Livraison.objects.filter(typePayement='Espece'))
-    payement_fournisseur = somme(VersementFournisseur.objects.all())
-    decaissement = somme(Decaissement.objects.all())
+    decaissements = Decaissement.objects.all()
+    decaissement = somme(decaissements)
     return {
-        'debut': debut,
         'solde_depart': solde_depart,
         'versement_gerant': versement_gerant,
-        'achats_comptant': achats_comptant,
-        'payement_fournisseur': payement_fournisseur,
         'decaissement': decaissement,
-        'total': solde_depart + versement_gerant - achats_comptant - payement_fournisseur - decaissement,
+        'dont_receptions': somme(decaissements.filter(livraison__isnull=False)),
+        'dont_paiements': somme(decaissements.filter(versement_fournisseur__isnull=False)),
+        'total': solde_depart + versement_gerant - decaissement,
     }
 
 
 @superadmin_required
 @require_POST
 def parametre_tresorerie(request):
-    """Le super-administrateur règle le début du suivi de l'argent du patron et le solde de départ."""
-    from datetime import date as _date
+    """Le super-administrateur règle le solde de départ de l'argent du patron et
+    qui peut supprimer / modifier les décaissements automatiques."""
     entreprise = request.entreprise
     try:
-        debut = _date.fromisoformat(request.POST.get('date_debut') or '')
         solde = int(str(request.POST.get('solde_depart') or '0').replace(' ', '').replace('\u202f', ''))
     except ValueError:
-        messages.error(request, "Date ou montant invalide.")
+        messages.error(request, "Montant invalide.")
         return redirect('caisse')
+    modif = request.POST.get('modif_decaissement_auto')
+    if modif not in ('superadmin', 'administrateur'):
+        modif = 'superadmin'
     if entreprise is None:
         messages.error(request, "Aucune entreprise associée à ce compte.")
     else:
-        entreprise.date_debut_tresorerie = debut
         entreprise.solde_depart_tresorerie = solde
-        entreprise.save(update_fields=['date_debut_tresorerie', 'solde_depart_tresorerie'])
-        messages.success(request, f"Argent du patron suivi depuis le {debut:%d/%m/%Y}, avec {separateur(solde)} GNF au départ.")
+        entreprise.modif_decaissement_auto = modif
+        entreprise.save(update_fields=['solde_depart_tresorerie', 'modif_decaissement_auto'])
+        messages.success(request, "Réglages de l'argent du patron enregistrés.")
     return redirect('caisse')
 
 
@@ -3389,7 +3432,10 @@ def versementFournisseur_list_create(request):
             }
         elif form.is_valid():
             form.instance.entreprise = request.entreprise
-            form.save()  # Sauvegarder après modification
+            with transaction.atomic():
+                versement = form.save()
+                from .decaissements_auto import pour_versement
+                pour_versement(versement, request.user)
             messages.success(request, "Versement créée avec succès !")
             return redirect('commerce_versementFournisseur')
         else:
@@ -3408,11 +3454,15 @@ def versementFournisseur_list_create(request):
 @user_passes_test(est_admin_ou_gestionnaire)
 @permission_required('CommercialSoft.change_versementfournisseur')
 def versementFournisseur_edit(request, pk):
+    from . import decaissements_auto as dauto
     versementFournisseur = get_object_or_404(VersementFournisseur, pk=pk)
+    a_un_decaissement = dauto.lies_versement(versementFournisseur).exists()
     if request.method == "POST":
         form = VersementFournisseurForm(request.POST, instance=versementFournisseur)
         if form.is_valid():
-            form.save()
+            versement = form.save()
+            if a_un_decaissement and dauto.choix_coche(request, 'maj_decaissement'):
+                dauto.mettre_a_jour_versement(versement)
             messages.success(request, "Versement mise à jour avec succès!")
             return redirect('commerce_versementFournisseur')
         else:
@@ -3420,7 +3470,11 @@ def versementFournisseur_edit(request, pk):
     else:
         form = VersementFournisseurForm(instance=versementFournisseur)
     
-    return render(request, 'CommercialSoft/modification.html', {'form': form})
+    return render(request, 'CommercialSoft/modification.html', {
+        'form': form,
+        'option_decaissement': "Mettre à jour aussi le décaissement lié (même montant et même date que ce paiement)"
+                               if a_un_decaissement else None,
+    })
 
 
 
@@ -3474,7 +3528,19 @@ def recherche_versementFournisseur(request):
 @user_passes_test(est_admin_ou_gestionnaire)
 @permission_required('CommercialSoft.delete_versementfournisseur')
 def versementFournisseur_delete(request, pk):
+    from . import decaissements_auto as dauto
     versement = get_object_or_404(VersementFournisseur, pk=pk)
+    lies = dauto.lies_versement(versement)
+    if lies.exists() and request.method != 'POST':
+        return render(request, 'CommercialSoft/confirmation_decaissement.html', {
+            'titre': "Supprimer le paiement fournisseur",
+            'message': f"Supprimer le paiement de {separateur(versement.montant)} GNF à {versement.fournisseur.nom} ?",
+            'nom_choix': 'supprimer_decaissement',
+            'libelle_choix': "Supprimer aussi le décaissement lié",
+            'bouton': "Supprimer le paiement", 'retour': reverse('commerce_versementFournisseur'),
+        })
+    if dauto.choix_coche(request, 'supprimer_decaissement'):
+        lies.delete()
     try:
         versement.delete()
         messages.success(request, "versement supprimée avec succès!")
@@ -5337,9 +5403,9 @@ def caisse(request):
         'prets_orphelins_nombre': dettes_clients['orphelins_nombre'],
         'client_stock': separateur(client_stock),
         'banque': separateur(banque),
-        'detail_banque': {cle: separateur(valeur) for cle, valeur in argent_patron.items() if cle not in ('debut',)},
-        'debut_tresorerie': argent_patron['debut'],
+        'detail_banque': {cle: separateur(valeur) for cle, valeur in argent_patron.items()},
         'solde_depart_brut': argent_patron['solde_depart'],
+        'modif_decaissement_auto': getattr(request.entreprise, 'modif_decaissement_auto', 'superadmin'),
         'solde_general':separateur(solde_general),
         'solde_fournisseur': separateur(solde_fournisseur),
         'solde_pdg': separateur(solde_pdg)

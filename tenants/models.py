@@ -26,10 +26,13 @@ class Entreprise(models.Model):
         verbose_name="Délai d'alerte péremption (mois)",
         help_text="Un produit est « en voie de péremption » s'il périme dans ce nombre de mois.",
     )
-    # Circuit de l'argent du patron (Caisse, « Espèce/Banque ») : seuls les mouvements
-    # à partir de cette date comptent, en plus du solde de départ. Vide = date de création.
-    date_debut_tresorerie = models.DateField(null=True, blank=True, verbose_name="Début du suivi de l'argent du patron")
-    solde_depart_tresorerie = models.BigIntegerField(default=0, verbose_name="Argent du patron au début du suivi (GNF)")
+    # Argent du patron (Caisse, « Espèce/Banque ») = solde de départ + versements gérant − décaissements
+    solde_depart_tresorerie = models.BigIntegerField(default=0, verbose_name="Argent du patron au départ (GNF)")
+    # Qui peut supprimer / modifier les décaissements créés automatiquement (réglé par le super-administrateur)
+    MODIF_DECAISSEMENT_AUTO = [('superadmin', 'Super-administrateur seulement'),
+                               ('administrateur', 'Administrateurs de la boutique aussi')]
+    modif_decaissement_auto = models.CharField(max_length=20, default='superadmin', choices=MODIF_DECAISSEMENT_AUTO,
+                                               verbose_name="Suppression / modification des décaissements automatiques")
     logo = models.ImageField(upload_to='logos/entreprises/', null=True, blank=True)
     date_fin_contrat = models.DateField(null=True, blank=True, verbose_name="Fin du contrat")
     montant_contrat = models.PositiveIntegerField(

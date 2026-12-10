@@ -64,6 +64,15 @@
           
             </div>
             <!-- /.card-body -->
+            {% if option_decaissement %}
+              <div class="alert alert-info mx-3 mb-0">
+                <input type="hidden" name="maj_decaissement_present" value="1">
+                <div class="form-check">
+                  <input type="checkbox" class="form-check-input" name="maj_decaissement" id="maj_decaissement" checked>
+                  <label class="form-check-label" for="maj_decaissement">{{ option_decaissement }}</label>
+                </div>
+              </div>
+            {% endif %}
             <div class="card-footer text-center">
               <button type="submit" class="btn btn-primary">Modifier</button>
             </div>
