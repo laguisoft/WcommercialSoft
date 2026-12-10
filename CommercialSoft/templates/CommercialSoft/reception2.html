@@ -814,6 +814,58 @@ function rebuildHiddenFormset() {
 }
 useTVA.addEventListener("change", mettreAJourTotalR);
 
+/* ---------- Réception en espèces : avertissement ---------- */
+async function argentPatronDisponible() {
+  // null = impossible à vérifier (hors ligne, pas d'accès...)
+  const ctrl = window.AbortController ? new AbortController() : null;
+  const minuteur = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+  try {
+    const r = await fetch("{% url 'api_argent_patron' %}", { credentials: "same-origin", signal: ctrl ? ctrl.signal : undefined });
+    const out = await r.json();
+    if (!out.success) return null;
+    // Réceptions en espèces de ce poste pas encore synchronisées : déjà dépensées
+    const enAttente = ((await localforage.getItem("livraisons")) || [])
+      .filter(l => l.typePayement === "Espece").reduce((t, l) => t + (parseInt(l.montant, 10) || 0), 0);
+    return out.disponible - enAttente;
+  } catch (e) {
+    return null;
+  } finally {
+    if (minuteur) clearTimeout(minuteur);
+  }
+}
+
+async function confirmerReceptionEspeces(total) {
+  const fmt = (n) => Number(n).toLocaleString("fr-FR");
+  const disponible = await argentPatronDisponible();
+  let detail;
+  if (disponible === null) {
+    detail = `<p class="text-muted mb-0">Hors ligne : l'argent disponible du patron ne peut pas être vérifié maintenant.</p>`;
+  } else {
+    const apres = disponible - total;
+    detail = `<table class="table table-sm mb-0" style="font-size:.95rem">
+        <tr><td class="text-left">Argent du patron disponible</td><td class="text-right"><b>${fmt(disponible)}</b></td></tr>
+        <tr><td class="text-left">Cette réception</td><td class="text-right"><b>− ${fmt(total)}</b></td></tr>
+        <tr><td class="text-left">Reste après</td><td class="text-right ${apres < 0 ? 'text-danger' : ''}"><b>${fmt(apres)}</b></td></tr>
+      </table>`
+      + (apres < 0 ? `<p class="text-danger mt-2 mb-0"><b>L'argent du patron ne suffit pas pour payer cette réception.</b></p>` : "");
+  }
+  const r = await Swal.fire({
+    icon: "warning",
+    title: "Réception payée en espèces ?",
+    html: `<p>La case <b>« Fourniture à dette »</b> n'est pas cochée : ${fmt(total)} GNF seront
+           retirés de l'argent du patron.</p>${detail}
+           <p class="mt-2 mb-0">Si le fournisseur n'est pas payé maintenant, choisissez « Fourniture à dette ».</p>`,
+    showCancelButton: true,
+    showCloseButton: true,
+    confirmButtonText: "Payée en espèces",
+    cancelButtonText: "Fourniture à dette",
+    focusCancel: true,
+  });
+  if (r.value || r.isConfirmed) return "especes";
+  if (r.dismiss === Swal.DismissReason.cancel) return "dette";
+  return "annuler";
+}
+
 /* ---------- Valider : enregistrement LOCAL (puis synchro) ---------- */
 document.getElementById("btnValiderReception").addEventListener("click", async function(){
   if (!panierR.length) { Swal.fire({icon:"warning", title:"Panier vide !"}); return; }
@@ -839,6 +891,18 @@ document.getElementById("btnValiderReception").addEventListener("click", async f
   }
 
   const total = parseInt((montantTotalEl.value||"0").toString().replace(/\s/g,'')) || 0;
+
+  // Réception payée en espèces : elle sort de l'argent du patron. On le rappelle
+  // toujours (même hors ligne) pour qu'une fourniture à dette ne soit pas
+  // enregistrée en espèces par oubli de la case ; en ligne, on montre aussi
+  // l'argent disponible.
+  let detteCocheeIci = false;
+  if (!(isDette && isDette.checked)) {
+    const choix = await confirmerReceptionEspeces(total);
+    if (choix === "annuler") return;
+    if (choix === "dette") { isDette.checked = true; detteCocheeIci = true; }
+  }
+
   const livraisonData = {
     id_local: (typeof _idLocalUnique === "function") ? _idLocalUnique() : (Date.now() + "_" + Math.floor(Math.random() * 100000) + "_" + Math.floor(Math.random() * 100000)), // repli local si offline-core.js pas encore charge/mis a jour
     lignes: panierR,
@@ -858,6 +922,7 @@ document.getElementById("btnValiderReception").addEventListener("click", async f
   if (window.offlineSync) window.offlineSync.syncLivraisonsOffline();
 
   panierR = []; afficherPanierR(); rebuildHiddenFormset(); montantTotalEl.value = 0; inputR.focus();
+  if (detteCocheeIci) isDette.checked = false;  // choix valable pour cette réception seulement
   toastr.success("✅ Facture enregistrée localement !");
 });
 

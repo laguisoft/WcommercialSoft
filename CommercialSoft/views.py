@@ -3300,6 +3300,13 @@ def argent_disponible_patron():
 
 @login_required
 @user_passes_test(est_admin_ou_gestionnaire)
+def api_argent_patron(request):
+    """Argent disponible chez le patron, pour l'avertissement d'une réception payée en espèces."""
+    return JsonResponse({'success': True, 'disponible': argent_disponible_patron()['total']})
+
+
+@login_required
+@user_passes_test(est_admin_ou_gestionnaire)
 @permission_required('CommercialSoft.add_versementfournisseur')
 def versementFournisseur_list_create(request):
     avertissement = None

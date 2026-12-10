@@ -2742,3 +2742,17 @@ class VisionneusePdfTests(TestCase):
         user.groups.add(Group.objects.get_or_create(name="Administrateur")[0])
         self.client.login(username="admin_pdf", password="secret123")
         self.assertContains(self.client.get(reverse("commerce_dashboard")), "window.afficherPdf")
+
+
+class ArgentPatronApiTests(TestCase):
+    def test_argent_disponible(self):
+        from .models import VersementGerant
+        entreprise = Entreprise.objects.create(nom="Boutique Patron", ville="Conakry")
+        user = get_user_model().objects.create_user(username="admin_patron", password="secret123", entreprise=entreprise)
+        user.groups.add(Group.objects.get_or_create(name="Administrateur")[0])
+        self.client.login(username="admin_patron", password="secret123")
+        VersementGerant.objects.create(entreprise=entreprise, montant=50000, user=user)
+        f = Fournisseur.objects.create(entreprise=entreprise, nom="F", adresse="x", telephone="620000000")
+        Livraison.objects.create(entreprise=entreprise, fournisseur=f, montant=20000, typePayement="Espece")
+        Livraison.objects.create(entreprise=entreprise, fournisseur=f, montant=99999, typePayement="Pret")
+        self.assertEqual(self.client.get(reverse("api_argent_patron")).json()["disponible"], 30000)
