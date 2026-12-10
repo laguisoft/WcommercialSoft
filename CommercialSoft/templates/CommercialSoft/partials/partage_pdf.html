@@ -37,14 +37,15 @@ statique) : elle arrive avec git pull, sans collectstatic.
   .whatsapp{background:#25d366;color:#fff}
   .aide{background:#fff3cd;color:#664d03;padding:8px 12px;font-size:14px;display:none}
   iframe{flex:1;border:0;width:100%;background:#fff}
-  .tel{color:#dce9f7;font-size:12px;width:100%}
+  .tel{display:none;color:#dce9f7;font-size:12px;width:100%}
+  @media (max-width:768px),(pointer:coarse){.tel{display:block}}  /* téléphones et tablettes seulement */
 </style></head><body>
 <div class="barre">
   <span class="nom">${echap(nom)}</span>
   <button class="imprimer" id="imprimer">🖨️ Imprimer</button>
   <a class="telecharger" id="telecharger" href="${url}" download="${echap(nom)}">⬇️ Télécharger</a>
   <button class="whatsapp" id="whatsapp">WhatsApp</button>
-  <span class="tel">Sur téléphone, si le document ne s'affiche pas ci-dessous : Télécharger ou WhatsApp.</span>
+  <span class="tel">Document invisible ? Utilisez Télécharger ou WhatsApp.</span>
 </div>
 <div class="aide" id="aide"></div>
 <iframe id="doc" src="${url}" title="Document"></iframe>
