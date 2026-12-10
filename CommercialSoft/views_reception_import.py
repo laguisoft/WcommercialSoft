@@ -17,8 +17,6 @@ from django.views.decorators.http import require_POST
 from .models import Produit
 from .views import est_admin_ou_gestionnaire
 
-MAX_LIGNES = 5000
-
 # En-têtes reconnues (sans accents, en minuscules, sans espaces ni tirets)
 ENTETES = {
     'produit': {'produit', 'produits', 'libelle', 'designation', 'nom', 'article', 'nomproduit'},
@@ -82,15 +80,23 @@ def _mm_aa(produit):
 @user_passes_test(est_admin_ou_gestionnaire)
 @require_POST
 def api_import_reception(request):
+    from .progression import Progression
+    progression = Progression.depuis_requete(request, nb_etapes=2)
+
+    def erreur(message):
+        progression.echouer(message)
+        return JsonResponse({'success': False, 'error': message}, status=400)
+
     fichier = request.FILES.get('fichier')
     if not fichier:
-        return JsonResponse({'success': False, 'error': "Choisissez un fichier."}, status=400)
+        return erreur("Choisissez un fichier.")
+    progression.etape("Lecture du fichier")
     try:
         lignes = _lire_lignes(fichier)
     except ValueError as e:
-        return JsonResponse({'success': False, 'error': str(e)}, status=400)
+        return erreur(str(e))
     except Exception:
-        return JsonResponse({'success': False, 'error': "Fichier illisible : vérifiez qu'il s'agit bien d'un fichier Excel ou CSV."}, status=400)
+        return erreur("Fichier illisible : vérifiez qu'il s'agit bien d'un fichier Excel ou CSV.")
 
     # Ligne d'en-tête : la première qui contient une colonne quantité
     debut, cols = None, {}
@@ -100,19 +106,20 @@ def api_import_reception(request):
             debut = i + 1
             break
     if debut is None:
-        return JsonResponse({'success': False, 'error': (
-            "Colonnes introuvables : le fichier doit avoir une colonne « Produit » (ou « Code-barres ») "
-            "et une colonne « Quantité » sur sa première ligne.")}, status=400)
+        return erreur("Colonnes introuvables : le fichier doit avoir une colonne « Produit » (ou « Code-barres ») "
+                      "et une colonne « Quantité » sur sa première ligne.")
 
-    produits = list(Produit.objects.all())
+    produits = list(Produit.objects.only(
+        'id', 'libelle', 'codebare', 'prixAchat', 'prixEnGros', 'prixDetail', 'datePeremption', 'perissable', 'categorie'))
     par_code = {str(p.codebare).strip().lower(): p for p in produits if p.codebare}
     # Nom comparé sans accents, majuscules, espaces ni ponctuation (« Paracetamol 500 mg » = « Paracétamol 500mg »)
     par_nom = {}
     for p in produits:
         par_nom.setdefault(_normaliser(p.libelle), p)
 
-    trouves, inconnus, ignores = [], [], 0
-    for ligne in lignes[debut:debut + MAX_LIGNES]:
+    # Un produit présent sur plusieurs lignes du fichier : une seule ligne, quantités additionnées
+    trouves, inconnus, ignores = {}, [], 0
+    for ligne in progression.suivre(lignes[debut:], "Recherche des produits"):
         valeur = lambda nom: ligne[cols[nom]] if nom in cols and cols[nom] < len(ligne) else None
         nom = str(valeur('produit') or '').strip()
         code = str(valeur('code') or '').strip()
@@ -129,13 +136,17 @@ def api_import_reception(request):
         if produit is None:
             inconnus.append({'nom': nom or code, 'code': code, 'quantite': qte})
             continue
-        trouves.append({
+        if produit.id in trouves:
+            trouves[produit.id]['quantite'] += qte
+            continue
+        trouves[produit.id] = {
             'produit_id': produit.id, 'nom': produit.libelle, 'quantite': qte,
             'prix': int(produit.prixAchat or 0), 'prixEnGros': int(produit.prixEnGros or 0),
             'prixDetail': int(produit.prixDetail or 0), 'peremption': _mm_aa(produit),
             'perissable': produit.perissable, 'categorie': produit.categorie_id or 0,
-        })
-    return JsonResponse({'success': True, 'lignes': trouves, 'inconnus': inconnus, 'ignores': ignores})
+        }
+    progression.terminer(f"{len(trouves)} produit(s) reconnu(s)")
+    return JsonResponse({'success': True, 'lignes': list(trouves.values()), 'inconnus': inconnus, 'ignores': ignores})
 
 
 @login_required

@@ -2756,3 +2756,36 @@ class ArgentPatronApiTests(TestCase):
         Livraison.objects.create(entreprise=entreprise, fournisseur=f, montant=20000, typePayement="Espece")
         Livraison.objects.create(entreprise=entreprise, fournisseur=f, montant=99999, typePayement="Pret")
         self.assertEqual(self.client.get(reverse("api_argent_patron")).json()["disponible"], 30000)
+
+
+class SyncLivraisonEnLotsTests(TestCase):
+    """api_sync_livraisons enregistre en lots : même résultat que ligne par ligne,
+    y compris un produit présent sur plusieurs lignes."""
+
+    def test_plusieurs_lignes_meme_produit_categorie_peremption(self):
+        import datetime
+        entreprise = Entreprise.objects.create(nom="Boutique Lots", ville="Conakry")
+        user = get_user_model().objects.create_user(username="gest_lots", password="secret123", entreprise=entreprise)
+        user.user_permissions.add(*Permission.objects.filter(codename__in=["add_livraison", "add_livraisonproduit"]))
+        self.client.login(username="gest_lots", password="secret123")
+        f = Fournisseur.objects.create(entreprise=entreprise, nom="F", adresse="x", telephone="620000000")
+        cat = Categorie.objects.create(entreprise=entreprise, nom="Antibiotiques")
+        riz = Produit.objects.create(entreprise=entreprise, libelle="Riz", quantite=10, quantiteTotal=10, prixAchat=1,
+                                     prixEnGros=1, prixDetail=1, datePeremption=datetime.date(2027, 3, 15))
+        huile = Produit.objects.create(entreprise=entreprise, libelle="Huile", quantite=0, quantiteTotal=0, prixAchat=1,
+                                       prixEnGros=1, prixDetail=1)
+        r = self.client.post(reverse("api_sync_livraisons"), content_type="application/json", data=json.dumps({
+            "id_local": "lots-1", "fournisseur": f.id, "montant": 0, "date": "2026-12-10", "typePayement": "Pret",
+            "lignes": [
+                {"produit_id": riz.id, "quantite": 5, "prix": 1000, "prixDetail": 1500, "peremption": "03/27"},
+                {"produit_id": riz.id, "quantite": 2, "prix": 1100, "prixDetail": 1600, "prixEnGros": 1300},
+                {"produit_id": huile.id, "quantite": 4, "prix": 2000, "prixDetail": 2500, "categorie": cat.id, "peremption": "11/28"},
+                {"produit_id": 999999, "quantite": 1, "prix": 1},
+            ],
+        }))
+        self.assertEqual(r.status_code, 200, r.content)
+        riz.refresh_from_db(); huile.refresh_from_db()
+        self.assertEqual((riz.quantite, riz.quantiteTotal, riz.prixAchat, riz.prixDetail, riz.prixEnGros), (17, 17, 1100, 1600, 1300))
+        self.assertEqual(riz.datePeremption, datetime.date(2027, 3, 15))  # même mois : jour exact gardé
+        self.assertEqual((huile.quantite, huile.categorie_id, huile.datePeremption), (4, cat.id, datetime.date(2028, 11, 1)))
+        self.assertEqual(LivraisonProduit.all_objects.filter(livraison__client_uid="lots-1").count(), 3)

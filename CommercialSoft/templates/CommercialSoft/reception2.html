@@ -211,6 +211,10 @@
               </small>
             </div>
             <div id="inconnusImportR" class="alert alert-warning py-2 d-none"></div>
+            <div id="barreListeR" class="d-none mb-2">
+              <input type="search" id="filtreListeR" class="form-control form-control-sm" style="max-width:300px;"
+                     placeholder="Rechercher dans la liste…" autocomplete="off">
+            </div>
           </div>
           <div class="card-body p-0">
             <table class="table table-bordered table-hover table-striped table-sm mb-0" id="tableReception">
@@ -229,6 +233,7 @@
               </thead>
               <tbody id="livraison-produits"></tbody>
             </table>
+            <div id="pagesR" class="d-none flex-wrap justify-content-between align-items-center p-2" style="gap:8px;"></div>
           </div>
         </div>
       </div>
@@ -676,8 +681,9 @@ function ajouterLigneReception(p = null, malgrePeremption = false) {
   }
 
   const exist = panierR.find(it => it.produit_id === p.id);
+  let nouvelleLigne = false;
   if (exist) exist.quantite += qte;
-  else panierR.push({ produit_id:p.id, nom:p.libelle, quantite:qte, prix:pa, prixEnGros:peg, prixDetail:pd, peremption:per,categorie: categorieID });
+  else { panierR.push({ produit_id:p.id, nom:p.libelle, quantite:qte, prix:pa, prixEnGros:peg, prixDetail:pd, peremption:per,categorie: categorieID }); nouvelleLigne = true; }
 
   // formset caché
   const fs = document.getElementById("formset-container");
@@ -696,42 +702,85 @@ function ajouterLigneReception(p = null, malgrePeremption = false) {
   `);
   document.getElementById("id_livraisonproduit_set-TOTAL_FORMS").value = count + 1;
 
-  afficherPanierR();
+  if (nouvelleLigne) document.getElementById("filtreListeR").value = "";
+  afficherPanierR(nouvelleLigne);  // nouvelle ligne : page où elle apparaît (la dernière)
 
   // reset champs
   prixAchatR.value = ""; prixEnGrosR.value = ""; prixDetailR.value = ""; quantiteR.value = 1; stockR.value = ""; peremptionR.value = ""; peremptionR.placeholder = "MM/AA";
   inputR.value = ""; produitSelectionneR = null; inputR.focus();
 }
 
-function afficherPanierR() {
-  const tbody = document.getElementById("livraison-produits");
-  tbody.innerHTML = "";
-  let num = 1;
-  panierR.forEach((item, idx) => {
-    const m = montantLigne(item.quantite, item.prix);
-    const tr = document.createElement("tr");
-    tr.setAttribute("data-index", idx);
-    const perimee = peremptionDepassee(item.peremption);
-    tr.innerHTML = `
-      <td class="text-center">${num}</td>
-      <td>${$('<div>').text(item.nom).html()}</td>
+const echapR = (t) => String(t == null ? "" : t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function ligneHtmlR(item, idx) {
+  const perimee = peremptionDepassee(item.peremption);
+  return `<tr data-index="${idx}">
+      <td class="text-center">${idx + 1}</td>
+      <td>${echapR(item.nom)}</td>
       <td class="text-center"><input type="number" class="form-control form-control-sm text-center champR" data-champ="quantite" value="${item.quantite}" min="1" style="min-width:70px"></td>
       <td class="text-center"><input type="number" class="form-control form-control-sm text-center champR" data-champ="prix" value="${item.prix}" min="0" style="min-width:90px"></td>
-      <td class="text-center montantR">${m.toLocaleString('fr-FR')}</td>
+      <td class="text-center montantR">${montantLigne(item.quantite, item.prix).toLocaleString('fr-FR')}</td>
       <td class="text-center"><input type="text" class="form-control form-control-sm text-center champR ${perimee ? 'is-invalid text-danger' : ''}" data-champ="peremption"
-            value="${item.peremption || ""}" maxlength="5" placeholder="MM/AA" inputmode="numeric" style="min-width:75px"
+            value="${echapR(item.peremption)}" maxlength="5" placeholder="MM/AA" inputmode="numeric" style="min-width:75px"
             title="${perimee ? 'Date de péremption dépassée' : ''}"></td>
       <td class="text-center"><input type="number" class="form-control form-control-sm text-center champR" data-champ="prixEnGros" value="${item.prixEnGros || 0}" min="0" style="min-width:90px"></td>
       <td class="text-center"><input type="number" class="form-control form-control-sm text-center champR" data-champ="prixDetail" value="${item.prixDetail || 0}" min="0" style="min-width:90px"></td>
       <td class="text-center text-nowrap">
         <button class="btn btn-sm btn-warning btn-editR" title="Changer de produit ou modifier dans le formulaire"><i class="fas fa-edit"></i></button>
         <button class="btn btn-sm btn-danger btn-removeR" title="Retirer"><i class="fas fa-trash"></i></button>
-      </td>`;
-    tbody.appendChild(tr);
-    num++;
-  });
+      </td></tr>`;
+}
+
+// Le tableau s'affiche par pages de 100 lignes : rapide quel que soit le nombre de lignes.
+// Les totaux et la validation portent toujours sur toutes les lignes (panierR).
+const TAILLE_PAGE_R = 100;
+let pageR = 0;
+
+function indicesVisiblesR() {
+  const filtre = (document.getElementById("filtreListeR").value || "").trim().toLowerCase();
+  const indices = [];
+  panierR.forEach((it, i) => { if (!filtre || String(it.nom).toLowerCase().includes(filtre)) indices.push(i); });
+  return indices;
+}
+
+function afficherPanierR(allerALaFin) {
+  const indices = indicesVisiblesR();
+  const nbPages = Math.max(1, Math.ceil(indices.length / TAILLE_PAGE_R));
+  if (allerALaFin) pageR = nbPages - 1;
+  pageR = Math.min(Math.max(pageR, 0), nbPages - 1);
+  const debut = pageR * TAILLE_PAGE_R;
+  document.getElementById("livraison-produits").innerHTML =
+    indices.slice(debut, debut + TAILLE_PAGE_R).map((i) => ligneHtmlR(panierR[i], i)).join("");
+
+  const pages = document.getElementById("pagesR");
+  document.getElementById("barreListeR").classList.toggle("d-none", panierR.length <= TAILLE_PAGE_R);
+  if (indices.length > TAILLE_PAGE_R) {
+    pages.classList.remove("d-none");
+    pages.classList.add("d-flex");
+    pages.innerHTML = `<span class="text-muted">Lignes ${debut + 1}–${Math.min(debut + TAILLE_PAGE_R, indices.length)}
+        sur ${indices.length.toLocaleString("fr-FR")}${indices.length < panierR.length ? " (filtrées)" : ""}</span>
+      <span class="btn-group btn-group-sm">
+        <button type="button" class="btn btn-outline-secondary pageR" data-page="0" ${pageR === 0 ? "disabled" : ""}>«</button>
+        <button type="button" class="btn btn-outline-secondary pageR" data-page="${pageR - 1}" ${pageR === 0 ? "disabled" : ""}>‹</button>
+        <button type="button" class="btn btn-outline-secondary" disabled>Page ${pageR + 1} / ${nbPages}</button>
+        <button type="button" class="btn btn-outline-secondary pageR" data-page="${pageR + 1}" ${pageR >= nbPages - 1 ? "disabled" : ""}>›</button>
+        <button type="button" class="btn btn-outline-secondary pageR" data-page="${nbPages - 1}" ${pageR >= nbPages - 1 ? "disabled" : ""}>»</button>
+      </span>`;
+  } else {
+    pages.classList.add("d-none");
+    pages.classList.remove("d-flex");
+    pages.innerHTML = "";
+  }
   mettreAJourTotalR();
 }
+
+document.addEventListener("click", function (e) {
+  const b = e.target.closest(".pageR"); if (!b) return;
+  e.preventDefault();
+  pageR = parseInt(b.dataset.page, 10) || 0;
+  afficherPanierR();
+});
+document.getElementById("filtreListeR").addEventListener("input", function () { pageR = 0; afficherPanierR(); });
 
 function montantLigne(q, pa) {
   let m = (parseFloat(q)||0) * (parseFloat(pa)||0);
@@ -771,7 +820,6 @@ document.addEventListener("input", function(e){
     tr.querySelector(".montantR").textContent = montantLigne(panierR[idx].quantite, panierR[idx].prix).toLocaleString('fr-FR');
     mettreAJourTotalR();
   }
-  rebuildHiddenFormset();
 });
 
 // Modifier une ligne dans le formulaire du haut (pour changer de produit, de catégorie...)
@@ -797,19 +845,15 @@ document.addEventListener("click", function(e){
   panierR.splice(idx,1); rebuildHiddenFormset(); afficherPanierR();
 });
 function rebuildHiddenFormset() {
-  const fs = document.getElementById("formset-container"); fs.innerHTML = "";
-  panierR.forEach((it,i)=>{
-    fs.insertAdjacentHTML("beforeend", `
+  document.getElementById("formset-container").innerHTML = panierR.map((it, i) => `
       <div class="formset-item">
         <input type="hidden" name="livraisonproduit_set-${i}-produit" value="${it.produit_id}">
         <input type="hidden" name="livraisonproduit_set-${i}-quantite" value="${it.quantite}">
         <input type="hidden" name="livraisonproduit_set-${i}-prix" value="${it.prix}">
         <input type="hidden" name="livraisonproduit_set-${i}-prixEnGros" value="${it.prixEnGros}">
         <input type="hidden" name="livraisonproduit_set-${i}-prixDetail" value="${it.prixDetail}">
-        <input type="hidden" name="livraisonproduit_set-${i}-peremption" value="${it.peremption}">
-      </div>
-    `);
-  });
+        <input type="hidden" name="livraisonproduit_set-${i}-peremption" value="${echapR(it.peremption)}">
+      </div>`).join("");
   document.getElementById("id_livraisonproduit_set-TOTAL_FORMS").value = panierR.length;
 }
 useTVA.addEventListener("change", mettreAJourTotalR);
@@ -935,8 +979,9 @@ function afficherInconnusR() {
   zone.classList.remove("d-none");
   zone.innerHTML = `<strong>${inconnusImportR.length} ligne(s) du fichier sans produit correspondant</strong>
     (cliquez pour chercher le bon produit, puis Ajouter) :<div class="d-flex flex-wrap mt-1" style="gap:6px;">`
-    + inconnusImportR.map((l, i) => `<button type="button" class="btn btn-sm btn-light border btn-inconnuR" data-i="${i}">
-        ${$('<div>').text(l.nom).html()} — qté ${l.quantite}</button>`).join("")
+    + inconnusImportR.slice(0, 300).map((l, i) => `<button type="button" class="btn btn-sm btn-light border btn-inconnuR" data-i="${i}">
+        ${echapR(l.nom)} — qté ${l.quantite}</button>`).join("")
+    + (inconnusImportR.length > 300 ? `<span class="align-self-center">… et ${inconnusImportR.length - 300} autre(s)</span>` : "")
     + `</div>`;
 }
 
@@ -950,42 +995,131 @@ document.addEventListener("click", function (e) {
   inputR.focus();
 });
 
+/* Fenêtre de progression commune (partials/progression.html, incluse par la page de base) */
+const progressionR = (function () {
+  const $ = (id) => document.getElementById(id);
+  let chrono = null, debut = 0;
+  function bloquerFermeture(e) { e.preventDefault(); e.returnValue = ""; return ""; }
+  return {
+    ouvrir(titre) {
+      if (!$("wcsProgression")) return;
+      $("wcsProgressionTitre").textContent = titre;
+      $("wcsProgression").style.display = "flex";
+      debut = Date.now();
+      chrono = setInterval(() => {
+        const sec = Math.floor((Date.now() - debut) / 1000);
+        $("wcsChrono").textContent = Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+      }, 1000);
+      window.addEventListener("beforeunload", bloquerFermeture);
+      this.etat("Démarrage…");
+    },
+    etat(etape, fait, total, texte) {
+      if (!$("wcsProgression")) return;
+      $("wcsEtape").textContent = etape;
+      if (total > 0) {
+        $("wcsBarre").classList.remove("wcs-indetermine");
+        $("wcsPlein").style.width = Math.min(100, Math.round(fait * 100 / total)) + "%";
+        $("wcsCompteur").textContent = texte || (Number(fait).toLocaleString("fr-FR") + " / " + Number(total).toLocaleString("fr-FR"));
+      } else {
+        $("wcsBarre").classList.add("wcs-indetermine");
+        $("wcsCompteur").textContent = texte || "";
+      }
+    },
+    fermer() {
+      clearInterval(chrono);
+      window.removeEventListener("beforeunload", bloquerFermeture);
+      if ($("wcsProgression")) $("wcsProgression").style.display = "none";
+    },
+  };
+})();
+
+function jetonProgressionR() {
+  const o = new Uint8Array(16);
+  (window.crypto || window.msCrypto).getRandomValues(o);
+  return Array.from(o, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+// Envoi du fichier (progression de l'envoi) ; pendant le traitement, l'état est lu sur le serveur
+function envoyerFichierR(fichier, jeton) {
+  return new Promise((resolve) => {
+    const donnees = new FormData();
+    donnees.append("fichier", fichier);
+    donnees.append("progression", jeton);
+    const csrf = document.querySelector("#LivraisonForm [name=csrfmiddlewaretoken]");
+    const xhr = new XMLHttpRequest();
+    let sondage = null;
+    const urlEtat = "{% url 'progressionTache' '00000000000000000000000000000000' %}".replace("00000000000000000000000000000000", jeton);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) progressionR.etat("Envoi du fichier", e.loaded, e.total, Math.round(e.loaded * 100 / e.total) + " %");
+    };
+    xhr.upload.onload = () => {
+      progressionR.etat("Lecture du fichier…");
+      sondage = setInterval(() => {
+        fetch(urlEtat, { credentials: "same-origin" }).then((r) => r.json()).then((etat) => {
+          if (etat && etat.etat === "en_cours" && etat.etape) progressionR.etat(etat.etape, etat.fait, etat.total);
+        }).catch(() => {});
+      }, 700);
+    };
+    const fin = (out) => { clearInterval(sondage); resolve(out); };
+    xhr.onload = () => {
+      let out = null;
+      try { out = JSON.parse(xhr.responseText); } catch (e) {}
+      fin(out || { success: false, error: `Erreur du serveur (HTTP ${xhr.status}).` });
+    };
+    xhr.onerror = () => fin({ success: false, error: "Pas de connexion au serveur : l'import a besoin d'Internet." });
+    xhr.open("POST", "{% url 'api_import_reception' %}");
+    xhr.setRequestHeader("X-CSRFToken", csrf ? csrf.value : getCookie("csrftoken"));
+    xhr.send(donnees);
+  });
+}
+
 document.getElementById("btnImporterR").addEventListener("click", async function () {
-  const fichier = document.getElementById("fichierImportR").files[0];
+  const champ = document.getElementById("fichierImportR");
+  const fichier = champ.files[0];
   if (!fichier) { toastr.error("Choisissez d'abord un fichier Excel ou CSV."); return; }
-  const donnees = new FormData();
-  donnees.append("fichier", fichier);
-  const jeton = document.querySelector("#LivraisonForm [name=csrfmiddlewaretoken]");
-  let out = null;
   this.disabled = true;
+  progressionR.ouvrir("Import dans la réception");
+  let out;
   try {
-    const r = await fetch("{% url 'api_import_reception' %}", {
-      method: "POST", body: donnees, credentials: "same-origin",
-      headers: { "X-CSRFToken": jeton ? jeton.value : getCookie("csrftoken") },
-    });
-    out = await r.json().catch(() => null);
-  } catch (err) {
-    out = { success: false, error: "Pas de connexion au serveur : l'import a besoin d'Internet." };
+    out = await envoyerFichierR(fichier, jetonProgressionR());
+    if (out.success) await ajouterImportR(out, champ);
   } finally {
+    progressionR.fermer();
     this.disabled = false;
   }
-  if (!out || !out.success) { Swal.fire({ icon: "error", title: "Import impossible", text: (out && out.error) || "Erreur du serveur." }); return; }
-
-  (out.lignes || []).forEach(l => {
-    const exist = panierR.find(it => it.produit_id === l.produit_id);
-    if (exist) exist.quantite += l.quantite;
-    else panierR.push({ produit_id: l.produit_id, nom: l.nom, quantite: l.quantite, prix: l.prix,
-                        prixEnGros: l.prixEnGros, prixDetail: l.prixDetail, peremption: l.peremption,
-                        categorie: l.categorie });
-  });
-  inconnusImportR = inconnusImportR.concat(out.inconnus || []);
-  rebuildHiddenFormset(); afficherPanierR(); afficherInconnusR();
-  document.getElementById("fichierImportR").value = "";
-  let texte = `${(out.lignes || []).length} ligne(s) du fichier reprise(s) dans le tableau.`;
-  if ((out.inconnus || []).length) texte += ` ${out.inconnus.length} non reconnu(s) : voir l'encadré orange.`;
+  if (!out || !out.success) {
+    Swal.fire({ icon: "error", title: "Import impossible", text: (out && out.error) || "Erreur du serveur." });
+    return;
+  }
+  let texte = `${(out.lignes || []).length} produit(s) repris dans le tableau.`;
+  if ((out.inconnus || []).length) texte += ` ${out.inconnus.length} ligne(s) non reconnue(s) : voir l'encadré orange.`;
   if (out.ignores) texte += ` ${out.ignores} ligne(s) sans quantité ignorée(s).`;
   Swal.fire({ icon: (out.inconnus || []).length ? "warning" : "success", title: "Import terminé", text: texte });
 });
+
+async function ajouterImportR(out, champ) {
+    // Ajout au tableau (index par produit : rapide quel que soit le nombre de lignes)
+    const lignes = out.lignes || [];
+    progressionR.etat("Ajout au tableau", 0, lignes.length);
+    const index = new Map(panierR.map((it) => [it.produit_id, it]));
+    lignes.forEach((l) => {
+      const exist = index.get(l.produit_id);
+      if (exist) { exist.quantite += l.quantite; return; }
+      const item = { produit_id: l.produit_id, nom: l.nom, quantite: l.quantite, prix: l.prix,
+                     prixEnGros: l.prixEnGros, prixDetail: l.prixDetail, peremption: l.peremption,
+                     categorie: l.categorie };
+      panierR.push(item);
+      index.set(l.produit_id, item);
+    });
+    inconnusImportR = inconnusImportR.concat(out.inconnus || []);
+    progressionR.etat("Affichage dans le tableau", lignes.length, lignes.length);
+    await new Promise((r) => setTimeout(r, 0));
+    pageR = 0;
+    afficherPanierR();
+    rebuildHiddenFormset();
+    afficherInconnusR();
+    champ.value = "";
+}
 
 /* ---------- Synchronisation ---------- */
 // Gérée globalement par static/js/offline-core.js (chargé par
