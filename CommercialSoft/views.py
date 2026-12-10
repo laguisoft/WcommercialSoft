@@ -3297,24 +3297,67 @@ def pretClient_delete(request, pk):
 
 
 # examen Views
-def argent_disponible_patron():
+def debut_tresorerie(entreprise):
+    """(date de début, solde de départ) du suivi de l'argent du patron."""
+    if entreprise is None:
+        return None, 0
+    debut = getattr(entreprise, 'date_debut_tresorerie', None)
+    if debut is None and getattr(entreprise, 'date_creation', None):
+        debut = timezone.localtime(entreprise.date_creation).date()
+    return debut, getattr(entreprise, 'solde_depart_tresorerie', 0) or 0
+
+
+def argent_disponible_patron(entreprise=None):
     """Argent disponible chez le patron (« Espèce/Banque » de la Caisse) :
-    ce que les caissiers lui ont versé, moins ce qu'il a payé (achats au
-    comptant, paiements fournisseurs) et décaissé. Un achat à crédit n'y
-    touche pas : il augmente la dette fournisseur."""
+    solde de départ + ce que les caissiers lui ont versé, moins ce qu'il a payé
+    (achats au comptant, paiements fournisseurs) et décaissé, à partir de la
+    date de début du suivi. Un achat à crédit n'y touche pas : il augmente la
+    dette fournisseur. L'historique d'avant (dont les anciennes réceptions
+    importées, toutes « en espèces ») n'est pas compté."""
+    from tenants.managers import get_current_entreprise
+    entreprise = entreprise or get_current_entreprise()
+    debut, solde_depart = debut_tresorerie(entreprise)
+
     def somme(qs):
+        if debut:
+            qs = qs.filter(date__gte=debut)
         return qs.aggregate(total=Sum('montant'))['total'] or 0
     versement_gerant = somme(VersementGerant.objects.all())
     achats_comptant = somme(Livraison.objects.filter(typePayement='Espece'))
     payement_fournisseur = somme(VersementFournisseur.objects.all())
     decaissement = somme(Decaissement.objects.all())
     return {
+        'debut': debut,
+        'solde_depart': solde_depart,
         'versement_gerant': versement_gerant,
         'achats_comptant': achats_comptant,
         'payement_fournisseur': payement_fournisseur,
         'decaissement': decaissement,
-        'total': versement_gerant - achats_comptant - payement_fournisseur - decaissement,
+        'total': solde_depart + versement_gerant - achats_comptant - payement_fournisseur - decaissement,
     }
+
+
+@login_required
+@user_passes_test(est_administrateur)
+@require_POST
+def parametre_tresorerie(request):
+    """L'administrateur règle le début du suivi de l'argent du patron et le solde de départ."""
+    from datetime import date as _date
+    entreprise = request.entreprise
+    try:
+        debut = _date.fromisoformat(request.POST.get('date_debut') or '')
+        solde = int(str(request.POST.get('solde_depart') or '0').replace(' ', '').replace('\u202f', ''))
+    except ValueError:
+        messages.error(request, "Date ou montant invalide.")
+        return redirect('caisse')
+    if entreprise is None:
+        messages.error(request, "Aucune entreprise associée à ce compte.")
+    else:
+        entreprise.date_debut_tresorerie = debut
+        entreprise.solde_depart_tresorerie = solde
+        entreprise.save(update_fields=['date_debut_tresorerie', 'solde_depart_tresorerie'])
+        messages.success(request, f"Argent du patron suivi depuis le {debut:%d/%m/%Y}, avec {separateur(solde)} GNF au départ.")
+    return redirect('caisse')
 
 
 @login_required
@@ -5295,7 +5338,9 @@ def caisse(request):
         'prets_orphelins_nombre': dettes_clients['orphelins_nombre'],
         'client_stock': separateur(client_stock),
         'banque': separateur(banque),
-        'detail_banque': {cle: separateur(valeur) for cle, valeur in argent_patron.items()},
+        'detail_banque': {cle: separateur(valeur) for cle, valeur in argent_patron.items() if cle not in ('debut',)},
+        'debut_tresorerie': argent_patron['debut'],
+        'solde_depart_brut': argent_patron['solde_depart'],
         'solde_general':separateur(solde_general),
         'solde_fournisseur': separateur(solde_fournisseur),
         'solde_pdg': separateur(solde_pdg)
