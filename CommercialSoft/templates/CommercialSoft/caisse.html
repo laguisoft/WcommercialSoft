@@ -34,7 +34,7 @@
               <div class="icon">
                 <i class="fas fa-boxes"></i>
               </div>
-              <a href="#" class="small-box-footer">More info <i class="fas fa-arrow-circle-right"></i></a>
+              <div class="small-box-footer px-2" style="font-size:.8rem;white-space:normal;">Quantité en stock × prix d'achat</div>
             </div>
           </div>
           <!-- ./col -->
@@ -45,17 +45,11 @@
                 <h3>{{dette_client}} <sup style="font-size: 20px"> GNF</sup></h3>
 
                 <p>Dettes clients</p>
-                {% if prets_orphelins_nombre %}
-                  <small title="Prêts dont le client a été supprimé : non comptés, comme dans la situation des clients.">
-                    <i class="fas fa-exclamation-triangle"></i>
-                    Non compté : {{ prets_orphelins_nombre }} prêt(s) sans client ({{ prets_orphelins_montant }} GNF)
-                  </small>
-                {% endif %}
               </div>
               <div class="icon">
                 <i class="fas fa-hand-holding-usd"></i>
               </div>
-              <a href="#" class="small-box-footer">More info <i class="fas fa-arrow-circle-right"></i></a>
+              <div class="small-box-footer px-2" style="font-size:.8rem;white-space:normal;">{% if prets_orphelins_nombre %}<span title="Prêts dont le client a été supprimé : non comptés, comme dans la situation des clients."><i class="fas fa-exclamation-triangle"></i> Non compté : {{ prets_orphelins_nombre }} prêt(s) sans client ({{ prets_orphelins_montant }} GNF)</span>{% else %}Prêts − paiements − annulations des clients{% endif %}</div>
             </div>
           </div>
           <!-- ./col -->
@@ -70,7 +64,7 @@
               <div class="icon">
                 <i class="fas fa-file-invoice-dollar"></i>
               </div>
-              <a href="#" class="small-box-footer">More info <i class="fas fa-arrow-circle-right"></i></a>
+              <div class="small-box-footer px-2" style="font-size:.8rem;white-space:normal;">Total stock + dettes clients</div>
             </div>
           </div>
           <!-- ./col -->
@@ -81,16 +75,11 @@
                 <h3>{{banque}} <sup style="font-size: 20px"> GNF</sup></h3>
 
                 <p>Espece/Banque</p>
-                <small title="Argent disponible chez le patron">
-                  Départ {{ detail_banque.solde_depart }} + versé {{ detail_banque.versement_gerant }}
-                  − décaissements {{ detail_banque.decaissement }}
-                  (dont réceptions {{ detail_banque.dont_receptions }}, paiements fournisseurs {{ detail_banque.dont_paiements }})
-                </small>
               </div>
               <div class="icon">
                 <i class="fas fa-money-bill-wave"></i>
               </div>
-              <a href="#" class="small-box-footer">More info <i class="fas fa-arrow-circle-right"></i></a>
+              <div class="small-box-footer px-2" style="font-size:.8rem;white-space:normal;">Départ {{ detail_banque.solde_depart }} + versé {{ detail_banque.versement_gerant }} − décaissements {{ detail_banque.decaissement }} (dont réceptions {{ detail_banque.dont_receptions }}, paiements fournisseurs {{ detail_banque.dont_paiements }})</div>
             </div>
           </div>
           <!-- ./col -->
@@ -107,7 +96,7 @@
               <div class="icon">
                 <i class="fas fa-chart-line"></i>
               </div>
-              <a href="#" class="small-box-footer">More info <i class="fas fa-arrow-circle-right"></i></a>
+              <div class="small-box-footer px-2" style="font-size:.8rem;white-space:normal;">Stock + dettes clients + Espèce/Banque</div>
             </div>
           </div>
           <!-- ./col -->
@@ -122,7 +111,7 @@
               <div class="icon">
                 <i class="fas fa-piggy-bank"></i>
               </div>
-              <a href="#" class="small-box-footer">More info <i class="fas fa-arrow-circle-right"></i></a>
+              <div class="small-box-footer px-2" style="font-size:.8rem;white-space:normal;">Dettes fournisseurs − paiements fournisseurs</div>
             </div>
           </div>
           <!-- ./col -->
@@ -137,7 +126,7 @@
               <div class="icon">
                 <i class="fas fa-briefcase"></i>
               </div>
-              <a href="#" class="small-box-footer">More info <i class="fas fa-arrow-circle-right"></i></a>
+              <div class="small-box-footer px-2" style="font-size:.8rem;white-space:normal;">Solde général − solde fournisseur</div>
             </div>
           </div>
           <!-- ./col -->
