@@ -1,0 +1,35 @@
+{% extends "CommercialSoft/starter-page.html" %}
+{% load static %}
+
+{% block css %}
+    <link rel="stylesheet" href="{% static 'autre/plugins/fontawesome-free/css/all.min.css' %}">
+    <link rel="stylesheet" href="{% static 'autre/dist/css/adminlte.min.css' %}">
+{% endblock %}
+
+{% block corp %}
+<section class="content pt-0">
+  <div class="container-fluid">
+    <div class="card card-warning col-lg-8 offset-lg-2 p-0">
+      <div class="card-header"><h3 class="card-title">{{ titre }}</h3></div>
+      <form method="post">
+        {% csrf_token %}
+        <div class="card-body">
+          <p>{{ message }}</p>
+          <div class="alert alert-info mb-0">
+            <input type="hidden" name="{{ nom_choix }}_present" value="1">
+            <div class="form-check">
+              <input type="checkbox" class="form-check-input" name="{{ nom_choix }}" id="{{ nom_choix }}" checked>
+              <label class="form-check-label" for="{{ nom_choix }}">{{ libelle_choix }}</label>
+            </div>
+            <small class="text-muted">Le décaissement lié fait partie du calcul de l'argent du patron (Caisse, Espèce/Banque).</small>
+          </div>
+        </div>
+        <div class="card-footer">
+          <button type="submit" class="btn btn-danger">{{ bouton }}</button>
+          <a href="{{ retour }}" class="btn btn-light">Annuler</a>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>
+{% endblock %}

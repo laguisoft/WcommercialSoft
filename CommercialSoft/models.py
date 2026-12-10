@@ -267,6 +267,12 @@ class Decaissement(TenantScopedModel):
     date=models.DateField(default=timezone.now, db_index=True)
     categorie=models.ForeignKey(Categorie_Decaissement, on_delete=models.CASCADE)
     user=models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    # Décaissement créé automatiquement pour une réception en espèces ou un paiement fournisseur
+    livraison = models.ForeignKey('Livraison', on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name='decaissements_auto')
+    versement_fournisseur = models.ForeignKey('VersementFournisseur', on_delete=models.SET_NULL, null=True, blank=True,
+                                              related_name='decaissements_auto')
+    automatique = models.BooleanField(default=False)
 
     class Meta:
         indexes = [

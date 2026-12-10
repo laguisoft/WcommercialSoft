@@ -82,9 +82,9 @@
 
                 <p>Espece/Banque</p>
                 <small title="Argent disponible chez le patron">
-                  Depuis le {{ debut_tresorerie|date:"d/m/Y" }} : départ {{ detail_banque.solde_depart }}
-                  + versé {{ detail_banque.versement_gerant }} − achats comptant {{ detail_banque.achats_comptant }}
-                  − paiements fournisseurs {{ detail_banque.payement_fournisseur }} − décaissements {{ detail_banque.decaissement }}
+                  Départ {{ detail_banque.solde_depart }} + versé {{ detail_banque.versement_gerant }}
+                  − décaissements {{ detail_banque.decaissement }}
+                  (dont réceptions {{ detail_banque.dont_receptions }}, paiements fournisseurs {{ detail_banque.dont_paiements }})
                 </small>
               </div>
               <div class="icon">
@@ -153,20 +153,24 @@
         <div class="card-body">
           <div class="row align-items-end">
             <div class="col-md-3"><div class="form-group mb-md-0">
-              <label for="date_debut">Compter à partir du</label>
-              <input type="date" name="date_debut" id="date_debut" class="form-control" required value="{{ debut_tresorerie|date:'Y-m-d' }}">
-            </div></div>
-            <div class="col-md-3"><div class="form-group mb-md-0">
-              <label for="solde_depart">Argent du patron à cette date (GNF)</label>
+              <label for="solde_depart">Argent du patron au départ (GNF)</label>
               <input type="number" name="solde_depart" id="solde_depart" class="form-control" value="{{ solde_depart_brut }}">
+            </div></div>
+            <div class="col-md-4"><div class="form-group mb-md-0">
+              <label for="modif_decaissement_auto">Supprimer / modifier les décaissements automatiques</label>
+              <select name="modif_decaissement_auto" id="modif_decaissement_auto" class="form-control">
+                <option value="superadmin" {% if modif_decaissement_auto != 'administrateur' %}selected{% endif %}>Super-administrateur seulement</option>
+                <option value="administrateur" {% if modif_decaissement_auto == 'administrateur' %}selected{% endif %}>Administrateurs de la boutique aussi</option>
+              </select>
             </div></div>
             <div class="col-md-2"><div class="form-group mb-md-0">
               <button type="submit" class="btn btn-secondary w-100">Enregistrer</button>
             </div></div>
           </div>
           <p class="text-muted small mb-0 mt-2">
-            Seuls les versements gérant, réceptions en espèces, paiements fournisseurs et décaissements à partir de
-            cette date sont comptés. L'historique d'avant (dont les anciennes réceptions importées) n'est pas pris en compte.
+            Argent du patron = départ + versements gérant − décaissements. Chaque réception payée en espèces et chaque
+            paiement fournisseur crée un décaissement automatique (Comptabilité → Décaissement) : pour retirer un élément
+            de ce calcul, supprimez son décaissement.
           </p>
         </div>
       </form>

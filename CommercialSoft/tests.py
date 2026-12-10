@@ -1719,12 +1719,14 @@ class CoherenceDettesClientsCaisseSituationTests(TestCase):
 
 
 class CircuitArgentCaisseTests(TestCase):
-    """Espèce/Banque = argent du patron = versements gérant − achats au
-    comptant − paiements fournisseurs − décaissements. Acheter ou payer un
-    fournisseur ne doit pas changer le Solde PDG."""
+    """Espèce/Banque = argent du patron = solde de départ + versements gérant
+    − décaissements. Une réception en espèces et un paiement fournisseur créent
+    chacun un décaissement automatique ; l'historique sans décaissement (anciennes
+    réceptions importées) ne compte pas. Payer un fournisseur ne change pas le Solde PDG."""
 
     def setUp(self):
         from .models import Categorie_Decaissement, Decaissement, VersementGerant
+        from . import decaissements_auto
         User = get_user_model()
         self.entreprise = Entreprise.objects.create(nom="Boutique Circuit", ville="Conakry")
         self.user = User.objects.create_user(username="patron_circuit", password="secret123", entreprise=self.entreprise)
@@ -1735,65 +1737,128 @@ class CircuitArgentCaisseTests(TestCase):
         e = self.entreprise
         self.fournisseur = Fournisseur.objects.create(entreprise=e, nom="Fournisseur Circuit", adresse="x", telephone="1")
         VersementGerant.objects.create(entreprise=e, user=self.user, montant=1000000)
-        Livraison.objects.create(entreprise=e, fournisseur=self.fournisseur, montant=400000, typePayement="Espece")
+        self.reception = Livraison.objects.create(entreprise=e, fournisseur=self.fournisseur, montant=400000, typePayement="Espece")
+        decaissements_auto.pour_livraison(self.reception, self.user)
         categorie = Categorie_Decaissement.objects.create(entreprise=e, nom="Loyer")
         Decaissement.objects.create(entreprise=e, motif="Loyer", montant=50000, categorie=categorie, user=self.user)
 
     def _caisse(self):
         return self.client.get(reverse('caisse')).context
 
-    def test_espece_banque_deduit_achats_comptant_paiements_fournisseurs_decaissements(self):
-        from .models import VersementFournisseur
-        VersementFournisseur.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=200000)
-        self.assertEqual(self._caisse()['banque'], "350 000")  # 1 000 000 − 400 000 − 200 000 − 50 000
+    def _payer_fournisseur(self, montant):
+        from django.utils import timezone as tz
+        return self.client.post(reverse('commerce_versementFournisseur'), {
+            'fournisseur': self.fournisseur.id, 'montant': montant, 'date': tz.localdate().isoformat(),
+            'typePayement': 'Espece', 'confirmer_malgre_solde': '1'})
+
+    def _superadmin(self):
+        superadmin = get_user_model().objects.create_superuser(username="super_circuit", password="secret123")
+        self.client.force_login(superadmin)
+        session = self.client.session
+        session['entreprise_id'] = self.entreprise.id  # le super-administrateur choisit l'entreprise
+        session.save()
+        return superadmin
+
+    def _decaissement_reception(self):
+        from .models import Decaissement
+        return Decaissement.objects.get(livraison=self.reception)
+
+    def test_reception_en_especes_cree_un_decaissement(self):
+        d = self._decaissement_reception()
+        self.assertTrue(d.automatique)
+        self.assertEqual(d.montant, 400000)
+        self.assertEqual(self._caisse()['banque'], "550 000")  # 1 000 000 − 400 000 − 50 000
+
+    def test_paiement_fournisseur_cree_un_decaissement(self):
+        from .models import Decaissement
+        self._payer_fournisseur(200000)
+        self.assertEqual(Decaissement.objects.filter(versement_fournisseur__isnull=False).get().montant, 200000)
+        self.assertEqual(self._caisse()['banque'], "350 000")
 
     def test_payer_un_fournisseur_ne_change_pas_le_solde_pdg(self):
-        from .models import DetteFournisseur, VersementFournisseur
+        from .models import DetteFournisseur
         DetteFournisseur.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=300000)
         avant = self._caisse()['solde_pdg']
-        VersementFournisseur.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=300000)
+        self._payer_fournisseur(300000)
         apres = self._caisse()
         self.assertEqual(apres['solde_pdg'], avant)
         self.assertEqual(apres['solde_fournisseur'], "0")
 
     def test_achat_a_credit_ne_touche_pas_largent_du_patron(self):
-        from .models import DetteFournisseur
+        from . import decaissements_auto
         avant = self._caisse()['banque']
         liv = Livraison.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=500000, typePayement="Pret")
-        DetteFournisseur.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=500000, facture=liv)
+        self.assertIsNone(decaissements_auto.pour_livraison(liv, self.user))
         self.assertEqual(self._caisse()['banque'], avant)
 
-    def test_detail_du_calcul_affiche(self):
-        self.assertContains(self.client.get(reverse('caisse')), "achats comptant 400 000")
-
-    def test_historique_avant_le_debut_du_suivi_non_compte(self):
+    def test_historique_sans_decaissement_non_compte(self):
         import datetime
-        # Ancienne réception importée (« en espèces ») : avant le début du suivi
         Livraison.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=900000000,
                                  typePayement="Espece", date=datetime.date(2020, 1, 1), client_uid="apphar-liv:1")
-        self.assertEqual(self._caisse()['banque'], "550 000")  # 1 000 000 − 400 000 − 50 000
+        self.assertEqual(self._caisse()['banque'], "550 000")
 
-    def test_reglage_reserve_au_super_administrateur(self):
-        r = self.client.post(reverse('parametreTresorerie'), {'date_debut': '2020-01-01', 'solde_depart': '5'})
-        self.assertEqual(r.status_code, 403)
-        self.assertNotContains(self.client.get(reverse('caisse')), "Compter à partir du")
-        self.entreprise.refresh_from_db()
-        self.assertIsNone(self.entreprise.date_debut_tresorerie)
+    def test_detail_du_calcul_affiche(self):
+        self.assertContains(self.client.get(reverse('caisse')), "dont réceptions 400 000")
 
-    def test_reglage_du_debut_et_du_solde_de_depart(self):
-        from django.utils import timezone as tz
-        self.user.is_superuser = True
-        self.user.save()
+    def test_decaissement_automatique_protege_par_defaut(self):
+        d = self._decaissement_reception()
+        self.client.get(reverse('commerce_supDecaissement', args=[d.id]))
+        self.assertTrue(type(d).objects.filter(pk=d.pk).exists())  # administrateur : refusé par défaut
+        self._superadmin()
+        self.client.get(reverse('commerce_supDecaissement', args=[d.id]))
+        self.assertFalse(type(d).objects.filter(pk=d.pk).exists())
         self.client.force_login(self.user)
-        session = self.client.session
-        session['entreprise_id'] = self.entreprise.id  # le super-administrateur choisit l'entreprise
-        session.save()
-        demain = tz.localdate() + __import__('datetime').timedelta(days=1)
-        r = self.client.post(reverse('parametreTresorerie'), {'date_debut': demain.isoformat(), 'solde_depart': '250000'})
-        self.assertRedirects(r, reverse('caisse'), fetch_redirect_response=False)
+        self.assertEqual(self._caisse()['banque'], "950 000")  # la réception ne compte plus
+
+    def test_reglages_du_super_administrateur(self):
+        r = self.client.post(reverse('parametreTresorerie'), {'solde_depart': '5', 'modif_decaissement_auto': 'administrateur'})
+        self.assertEqual(r.status_code, 403)  # administrateur : refusé
+        self.assertNotContains(self.client.get(reverse('caisse')), "Argent du patron au départ")
+        self._superadmin()
+        self.client.post(reverse('parametreTresorerie'), {'solde_depart': '250000', 'modif_decaissement_auto': 'administrateur'})
         self.entreprise.refresh_from_db()
-        self.assertEqual((self.entreprise.date_debut_tresorerie, self.entreprise.solde_depart_tresorerie), (demain, 250000))
-        self.assertEqual(self._caisse()['banque'], "250 000")  # rien depuis demain : solde de départ seul
+        self.assertEqual((self.entreprise.solde_depart_tresorerie, self.entreprise.modif_decaissement_auto), (250000, 'administrateur'))
+        self.client.force_login(self.user)
+        self.assertEqual(self._caisse()['banque'], "800 000")  # 250 000 + 550 000
+        d = self._decaissement_reception()
+        self.client.get(reverse('commerce_supDecaissement', args=[d.id]))
+        self.assertFalse(type(d).objects.filter(pk=d.pk).exists())  # administrateur autorisé par le réglage
+
+    def test_supprimer_la_reception_au_choix_avec_son_decaissement(self):
+        from .models import Decaissement
+        url = reverse('commerce_receptionDelete', args=[self.reception.id])
+        self.assertContains(self.client.get(url), "Supprimer aussi le décaissement lié")  # demande d'abord
+        self.client.post(url, {'supprimer_decaissement_present': '1'})  # case décochée : on garde le décaissement
+        self.assertFalse(Livraison.objects.filter(pk=self.reception.pk).exists())
+        self.assertEqual(Decaissement.objects.filter(automatique=True).count(), 1)
+        autre = Livraison.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=7000, typePayement="Espece")
+        __import__('CommercialSoft.decaissements_auto', fromlist=['x']).pour_livraison(autre, self.user)
+        self.client.post(reverse('commerce_receptionDelete', args=[autre.id]),
+                         {'supprimer_decaissement_present': '1', 'supprimer_decaissement': 'on'})
+        self.assertFalse(Decaissement.objects.filter(livraison=autre).exists())
+        self.assertEqual(Decaissement.objects.filter(automatique=True).count(), 1)
+
+    def test_modifier_le_paiement_met_a_jour_le_decaissement_au_choix(self):
+        from django.utils import timezone as tz
+        from .models import Decaissement, VersementFournisseur
+        self._payer_fournisseur(200000)
+        v = VersementFournisseur.objects.get()
+        url = reverse('commerce_modVersementFournisseur', args=[v.id])
+        donnees = {'fournisseur': self.fournisseur.id, 'montant': 250000, 'date': tz.localdate().isoformat(), 'typePayement': 'Espece'}
+        self.assertContains(self.client.get(url), "Mettre à jour aussi le décaissement lié")
+        self.client.post(url, {**donnees, 'maj_decaissement_present': '1', 'maj_decaissement': 'on'})
+        self.assertEqual(Decaissement.objects.get(versement_fournisseur=v).montant, 250000)
+        self.client.post(url, {**donnees, 'montant': 300000, 'maj_decaissement_present': '1'})  # case décochée
+        self.assertEqual(Decaissement.objects.get(versement_fournisseur=v).montant, 250000)
+
+    def test_modifier_une_ligne_met_a_jour_le_decaissement_au_choix(self):
+        produit = Produit.objects.create(entreprise=self.entreprise, libelle="Riz", quantite=0, prixAchat=1, prixEnGros=1, prixDetail=1)
+        ligne = LivraisonProduit.objects.create(entreprise=self.entreprise, livraison=self.reception, produit=produit,
+                                                quantite=10, prix=40000, prixDetail=50000)
+        self.client.post(reverse('commerce_modReception', args=[ligne.id]), {
+            'produit': produit.id, 'quantite': 8, 'prix': 40000, 'prixEnGros': 0, 'prixDetail': 50000,
+            'maj_decaissement_present': '1', 'maj_decaissement': 'on'})
+        self.assertEqual(self._decaissement_reception().montant, 320000)
 
 
 class ControleCaissierVersementGerantTests(TestCase):
@@ -2794,8 +2859,11 @@ class ArgentPatronApiTests(TestCase):
         self.client.login(username="admin_patron", password="secret123")
         VersementGerant.objects.create(entreprise=entreprise, montant=50000, user=user)
         f = Fournisseur.objects.create(entreprise=entreprise, nom="F", adresse="x", telephone="620000000")
-        Livraison.objects.create(entreprise=entreprise, fournisseur=f, montant=20000, typePayement="Espece")
-        Livraison.objects.create(entreprise=entreprise, fournisseur=f, montant=99999, typePayement="Pret")
+        from . import decaissements_auto
+        decaissements_auto.pour_livraison(
+            Livraison.objects.create(entreprise=entreprise, fournisseur=f, montant=20000, typePayement="Espece"), user)
+        decaissements_auto.pour_livraison(
+            Livraison.objects.create(entreprise=entreprise, fournisseur=f, montant=99999, typePayement="Pret"), user)
         url = reverse("api_argent_patron")
         self.assertTrue(self.client.get(url, {"montant": 30000}).json()["suffisant"])
         reponse = self.client.get(url, {"montant": 30001}).json()
@@ -2887,3 +2955,25 @@ class FactureExcelVersReceptionTests(TestCase):
         vente = Commande.all_objects.create(entreprise=grossiste, user=vendeur, montant=0, montantAchat=0)
         self.client.login(username="c2", password="secret123")
         self.assertEqual(self.client.get(reverse("factureExcel", args=[vente.id])).status_code, 404)
+
+
+class SyncReceptionDecaissementTests(TestCase):
+    """Réception synchronisée : décaissement automatique si payée en espèces, aucun si à dette."""
+
+    def test_especes_et_dette(self):
+        from .models import Decaissement
+        entreprise = Entreprise.objects.create(nom="Boutique Sync Déc", ville="Conakry")
+        user = get_user_model().objects.create_user(username="gest_sd", password="secret123", entreprise=entreprise)
+        user.user_permissions.add(*Permission.objects.filter(codename__in=["add_livraison", "add_livraisonproduit"]))
+        self.client.login(username="gest_sd", password="secret123")
+        f = Fournisseur.objects.create(entreprise=entreprise, nom="Laborex", adresse="x", telephone="620000000")
+        p = Produit.objects.create(entreprise=entreprise, libelle="Riz", quantite=0, prixAchat=1, prixEnGros=1, prixDetail=1)
+        for uid, paiement in (("sd-esp", "Espece"), ("sd-det", "Pret")):
+            r = self.client.post(reverse("api_sync_livraisons"), content_type="application/json", data=json.dumps({
+                "id_local": uid, "fournisseur": f.id, "montant": 5000, "date": "2026-12-10", "typePayement": paiement,
+                "numeroFacture": "F-12", "lignes": [{"produit_id": p.id, "quantite": 5, "prix": 1000, "prixDetail": 1500}]}))
+            self.assertEqual(r.status_code, 200, r.content)
+        d = Decaissement.all_objects.get(entreprise=entreprise)
+        self.assertEqual((d.montant, d.livraison.client_uid, d.automatique), (5000, "sd-esp", True))
+        self.assertIn("Laborex", d.motif)
+        self.assertIn("F-12", d.motif)
