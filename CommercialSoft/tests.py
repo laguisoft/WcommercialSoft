@@ -1766,6 +1766,22 @@ class CircuitArgentCaisseTests(TestCase):
     def test_detail_du_calcul_affiche(self):
         self.assertContains(self.client.get(reverse('caisse')), "achats comptant 400 000")
 
+    def test_historique_avant_le_debut_du_suivi_non_compte(self):
+        import datetime
+        # Ancienne réception importée (« en espèces ») : avant le début du suivi
+        Livraison.objects.create(entreprise=self.entreprise, fournisseur=self.fournisseur, montant=900000000,
+                                 typePayement="Espece", date=datetime.date(2020, 1, 1), client_uid="apphar-liv:1")
+        self.assertEqual(self._caisse()['banque'], "550 000")  # 1 000 000 − 400 000 − 50 000
+
+    def test_reglage_du_debut_et_du_solde_de_depart(self):
+        from django.utils import timezone as tz
+        demain = tz.localdate() + __import__('datetime').timedelta(days=1)
+        r = self.client.post(reverse('parametreTresorerie'), {'date_debut': demain.isoformat(), 'solde_depart': '250000'})
+        self.assertRedirects(r, reverse('caisse'), fetch_redirect_response=False)
+        self.entreprise.refresh_from_db()
+        self.assertEqual((self.entreprise.date_debut_tresorerie, self.entreprise.solde_depart_tresorerie), (demain, 250000))
+        self.assertEqual(self._caisse()['banque'], "250 000")  # rien depuis demain : solde de départ seul
+
 
 class ControleCaissierVersementGerantTests(TestCase):
     """Liste des versements gérant : à verser (calcul du Bilan) / versé /
@@ -1832,7 +1848,9 @@ class AvertissementPaiementFournisseurTests(CircuitArgentCaisseTests):
 
     def _payer(self, montant, **extra):
         return self.client.post(reverse('commerce_versementFournisseur'), {
-            'fournisseur': self.fournisseur.id, 'montant': montant, 'date': '2026-11-28', 'typePayement': 'Espece', **extra,
+            'fournisseur': self.fournisseur.id, 'montant': montant,
+            'date': __import__('django.utils.timezone', fromlist=['localdate']).localdate().isoformat(),
+            'typePayement': 'Espece', **extra,
         })
 
     def test_paiement_couvert_enregistre_sans_avertissement(self):

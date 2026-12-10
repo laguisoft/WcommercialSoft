@@ -200,6 +200,7 @@ urlpatterns=[
     path('commerce/reception/produit/etat', views.pdf_etat_reception_produit, name="pdfReceptionParProduit"),
     #-- Caisse 
     path('commerce/caisse', views.caisse, name="caisse"),
+    path('commerce/caisse/parametre', views.parametre_tresorerie, name="parametreTresorerie"),
 
     
     path('retours', views.retours, name='retours'),

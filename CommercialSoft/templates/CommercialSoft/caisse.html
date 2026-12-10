@@ -19,6 +19,9 @@
 {% block corp %}
 <section class="content pt-0">
   <div class="container-fluid">
+    {% for message in messages %}
+      <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} text-center">{{ message }}</div>
+    {% endfor %}
     <div class="row">
           <div class="col-lg-3 col-md-6">
             <!-- small box -->
@@ -79,7 +82,8 @@
 
                 <p>Espece/Banque</p>
                 <small title="Argent disponible chez le patron">
-                  Versé {{ detail_banque.versement_gerant }} − achats comptant {{ detail_banque.achats_comptant }}
+                  Depuis le {{ debut_tresorerie|date:"d/m/Y" }} : départ {{ detail_banque.solde_depart }}
+                  + versé {{ detail_banque.versement_gerant }} − achats comptant {{ detail_banque.achats_comptant }}
                   − paiements fournisseurs {{ detail_banque.payement_fournisseur }} − décaissements {{ detail_banque.decaissement }}
                 </small>
               </div>
@@ -140,6 +144,32 @@
     </div>
 
     <!-- /.row -->
+
+    <div class="card card-outline card-secondary">
+      <div class="card-header"><h3 class="card-title">Suivi de l'argent du patron (Espèce/Banque)</h3></div>
+      <form method="post" action="{% url 'parametreTresorerie' %}">
+        {% csrf_token %}
+        <div class="card-body">
+          <div class="row align-items-end">
+            <div class="col-md-3"><div class="form-group mb-md-0">
+              <label for="date_debut">Compter à partir du</label>
+              <input type="date" name="date_debut" id="date_debut" class="form-control" required value="{{ debut_tresorerie|date:'Y-m-d' }}">
+            </div></div>
+            <div class="col-md-3"><div class="form-group mb-md-0">
+              <label for="solde_depart">Argent du patron à cette date (GNF)</label>
+              <input type="number" name="solde_depart" id="solde_depart" class="form-control" value="{{ solde_depart_brut }}">
+            </div></div>
+            <div class="col-md-2"><div class="form-group mb-md-0">
+              <button type="submit" class="btn btn-secondary w-100">Enregistrer</button>
+            </div></div>
+          </div>
+          <p class="text-muted small mb-0 mt-2">
+            Seuls les versements gérant, réceptions en espèces, paiements fournisseurs et décaissements à partir de
+            cette date sont comptés. L'historique d'avant (dont les anciennes réceptions importées) n'est pas pris en compte.
+          </p>
+        </div>
+      </form>
+    </div>
   </div><!-- /.container-fluid -->
 </section>
 <!-- /.content -->
