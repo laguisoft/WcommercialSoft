@@ -859,18 +859,18 @@ function rebuildHiddenFormset() {
 useTVA.addEventListener("change", mettreAJourTotalR);
 
 /* ---------- Réception en espèces : avertissement ---------- */
-async function argentPatronDisponible() {
-  // null = impossible à vérifier (hors ligne, pas d'accès...)
+// true / false : assez d'espèces pour ce montant ; null : impossible à vérifier (hors ligne...)
+async function especesSuffisantes(total) {
   const ctrl = window.AbortController ? new AbortController() : null;
   const minuteur = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
   try {
-    const r = await fetch("{% url 'api_argent_patron' %}", { credentials: "same-origin", signal: ctrl ? ctrl.signal : undefined });
-    const out = await r.json();
-    if (!out.success) return null;
     // Réceptions en espèces de ce poste pas encore synchronisées : déjà dépensées
     const enAttente = ((await localforage.getItem("livraisons")) || [])
       .filter(l => l.typePayement === "Espece").reduce((t, l) => t + (parseInt(l.montant, 10) || 0), 0);
-    return out.disponible - enAttente;
+    const url = "{% url 'api_argent_patron' %}?montant=" + encodeURIComponent(total + enAttente);
+    const r = await fetch(url, { credentials: "same-origin", signal: ctrl ? ctrl.signal : undefined });
+    const out = await r.json();
+    return out.success ? !!out.suffisant : null;
   } catch (e) {
     return null;
   } finally {
@@ -879,25 +879,18 @@ async function argentPatronDisponible() {
 }
 
 async function confirmerReceptionEspeces(total) {
-  const fmt = (n) => Number(n).toLocaleString("fr-FR");
-  const disponible = await argentPatronDisponible();
-  let detail;
-  if (disponible === null) {
-    detail = `<p class="text-muted mb-0">Hors ligne : l'argent disponible du patron ne peut pas être vérifié maintenant.</p>`;
-  } else {
-    const apres = disponible - total;
-    detail = `<table class="table table-sm mb-0" style="font-size:.95rem">
-        <tr><td class="text-left">Argent du patron disponible</td><td class="text-right"><b>${fmt(disponible)}</b></td></tr>
-        <tr><td class="text-left">Cette réception</td><td class="text-right"><b>− ${fmt(total)}</b></td></tr>
-        <tr><td class="text-left">Reste après</td><td class="text-right ${apres < 0 ? 'text-danger' : ''}"><b>${fmt(apres)}</b></td></tr>
-      </table>`
-      + (apres < 0 ? `<p class="text-danger mt-2 mb-0"><b>L'argent du patron ne suffit pas pour payer cette réception.</b></p>` : "");
+  const suffisant = await especesSuffisantes(total);
+  let detail = "";
+  if (suffisant === false) {
+    detail = `<p class="text-danger mb-0"><b>Il n'y a pas assez d'espèces pour payer cette réception.</b></p>`;
+  } else if (suffisant === null) {
+    detail = `<p class="text-muted mb-0">Hors ligne : les espèces disponibles ne peuvent pas être vérifiées maintenant.</p>`;
   }
   const r = await Swal.fire({
     icon: "warning",
     title: "Réception payée en espèces ?",
-    html: `<p>La case <b>« Fourniture à dette »</b> n'est pas cochée : ${fmt(total)} GNF seront
-           retirés de l'argent du patron.</p>${detail}
+    html: `<p>La case <b>« Fourniture à dette »</b> n'est pas cochée : cette réception sera enregistrée
+           comme <b>payée en espèces</b>.</p>${detail}
            <p class="mt-2 mb-0">Si le fournisseur n'est pas payé maintenant, choisissez « Fourniture à dette ».</p>`,
     showCancelButton: true,
     showCloseButton: true,
@@ -938,8 +931,8 @@ document.getElementById("btnValiderReception").addEventListener("click", async f
 
   // Réception payée en espèces : elle sort de l'argent du patron. On le rappelle
   // toujours (même hors ligne) pour qu'une fourniture à dette ne soit pas
-  // enregistrée en espèces par oubli de la case ; en ligne, on montre aussi
-  // l'argent disponible.
+  // enregistrée en espèces par oubli de la case ; en ligne, on signale aussi
+  // s'il n'y a pas assez d'espèces (sans montrer de montant).
   let detteCocheeIci = false;
   if (!(isDette && isDette.checked)) {
     const choix = await confirmerReceptionEspeces(total);

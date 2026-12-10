@@ -2755,7 +2755,11 @@ class ArgentPatronApiTests(TestCase):
         f = Fournisseur.objects.create(entreprise=entreprise, nom="F", adresse="x", telephone="620000000")
         Livraison.objects.create(entreprise=entreprise, fournisseur=f, montant=20000, typePayement="Espece")
         Livraison.objects.create(entreprise=entreprise, fournisseur=f, montant=99999, typePayement="Pret")
-        self.assertEqual(self.client.get(reverse("api_argent_patron")).json()["disponible"], 30000)
+        url = reverse("api_argent_patron")
+        self.assertTrue(self.client.get(url, {"montant": 30000}).json()["suffisant"])
+        reponse = self.client.get(url, {"montant": 30001}).json()
+        self.assertFalse(reponse["suffisant"])
+        self.assertNotIn("disponible", reponse)  # l'argent du patron n'est pas communiqué
 
 
 class SyncLivraisonEnLotsTests(TestCase):

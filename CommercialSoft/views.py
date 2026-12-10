@@ -3320,8 +3320,13 @@ def argent_disponible_patron():
 @login_required
 @user_passes_test(est_admin_ou_gestionnaire)
 def api_argent_patron(request):
-    """Argent disponible chez le patron, pour l'avertissement d'une réception payée en espèces."""
-    return JsonResponse({'success': True, 'disponible': argent_disponible_patron()['total']})
+    """Avertissement d'une réception payée en espèces : dit seulement s'il y a
+    assez d'espèces pour ce montant, sans donner l'argent du patron."""
+    try:
+        montant = max(0, int(request.GET.get('montant') or 0))
+    except ValueError:
+        montant = 0
+    return JsonResponse({'success': True, 'suffisant': argent_disponible_patron()['total'] >= montant})
 
 
 @login_required
