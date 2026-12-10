@@ -880,33 +880,45 @@ def api_sync_livraisons(request):
                 client_uid=id_local,
             )
 
-            lignes_traitees = 0
+            # Tout en lots (et non une requête par ligne) : rapide même pour des milliers de lignes.
+            # Les produits sont verrouillés le temps de mettre le stock à jour.
+            def _entier(valeur):
+                try:
+                    return int(float(valeur or 0))
+                except (TypeError, ValueError):
+                    return 0
+            ids = {_entier(li.get("produit_id")) for li in lignes if isinstance(li, dict)}
+            produits = Produit.objects.select_for_update().in_bulk([i for i in ids if i])
+            categories = Categorie.objects.in_bulk([
+                _entier(li.get("categorie")) for li in lignes if isinstance(li, dict) and _entier(li.get("categorie"))
+            ])
+
+            nouvelles_lignes, modifies = [], {}
             for li in lignes:
-                pid = li.get("produit_id")
-                qte = int(li.get("quantite") or 0)
-                prix = int(float(li.get("prix") or 0))
-                prixEnGros = int(float(li.get("prixEnGros") or 0))
-                prixDetail = int(float(li.get("prixDetail") or 0))
+                if not isinstance(li, dict):
+                    continue
+                pid = _entier(li.get("produit_id"))
+                qte = _entier(li.get("quantite"))
+                prix = _entier(li.get("prix"))
+                prixEnGros = _entier(li.get("prixEnGros"))
+                prixDetail = _entier(li.get("prixDetail"))
                 per_mm_aa = (li.get("peremption") or "").strip()
                 if not pid or qte <= 0 or prix < 0:
                     continue
 
-                pr = Produit.objects.filter(id=pid).first()
+                pr = produits.get(pid)
                 if not pr:
                     continue
 
-
                 # lire catégorie
-                cat_id = li.get("categorie")
-                if cat_id:
-                    cat = Categorie.objects.filter(id=cat_id).first()
-                    if cat:
-                        pr.categorie = cat
-
+                cat = categories.get(_entier(li.get("categorie")))
+                if cat:
+                    pr.categorie = cat
 
                 per_date = _mm_aa_to_date(per_mm_aa)
 
-                LivraisonProduit.objects.create(
+                nouvelles_lignes.append(LivraisonProduit(
+                    entreprise_id=liv.entreprise_id,
                     livraison=liv,
                     produit=pr,
                     quantite=qte,
@@ -914,7 +926,7 @@ def api_sync_livraisons(request):
                     prixEnGros=prixEnGros,
                     prixDetail=prixDetail,
                     peremption=per_date
-                )
+                ))
 
                 # entrée de stock + mise à jour prix et péremption
                 pr.quantite += qte
@@ -932,8 +944,15 @@ def api_sync_livraisons(request):
                     pr.prixDetail = prixDetail
                 if prixEnGros > 0:
                     pr.prixEnGros = prixEnGros
-                pr.save()
-                lignes_traitees += 1
+                modifies[pr.pk] = pr
+
+            LivraisonProduit.objects.bulk_create(nouvelles_lignes, batch_size=500)
+            Produit.objects.bulk_update(
+                list(modifies.values()),
+                ['quantite', 'quantiteTotal', 'prixAchat', 'prixDetail', 'prixEnGros', 'datePeremption', 'categorie'],
+                batch_size=500,
+            )
+            lignes_traitees = len(nouvelles_lignes)
 
             if lignes_traitees == 0:
                 # Aucune ligne valide (produit_id/quantite/prix manquant ou introuvable) :
