@@ -229,6 +229,7 @@ urlpatterns=[
     path("api/demandes-commande/en-attente/", views.api_demandes_commande_en_attente, name="api_demandes_commande_en_attente"),
 
     path("api/reception/", views.api_reception, name="api_reception"),
+    path("api/argent-patron/", views.api_argent_patron, name="api_argent_patron"),
     path("api/sync/livraisons/", views.api_sync_livraisons, name="api_sync_livraisons"),
     path("api/reception/import/", views_reception_import.api_import_reception, name="api_import_reception"),
     path("reception/modele-import/", views_reception_import.modele_import_reception, name="modeleImportReception"),

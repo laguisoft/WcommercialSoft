@@ -858,6 +858,51 @@ function rebuildHiddenFormset() {
 }
 useTVA.addEventListener("change", mettreAJourTotalR);
 
+/* ---------- Réception en espèces : avertissement ---------- */
+// true / false : assez d'espèces pour ce montant ; null : impossible à vérifier (hors ligne...)
+async function especesSuffisantes(total) {
+  const ctrl = window.AbortController ? new AbortController() : null;
+  const minuteur = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+  try {
+    // Réceptions en espèces de ce poste pas encore synchronisées : déjà dépensées
+    const enAttente = ((await localforage.getItem("livraisons")) || [])
+      .filter(l => l.typePayement === "Espece").reduce((t, l) => t + (parseInt(l.montant, 10) || 0), 0);
+    const url = "{% url 'api_argent_patron' %}?montant=" + encodeURIComponent(total + enAttente);
+    const r = await fetch(url, { credentials: "same-origin", signal: ctrl ? ctrl.signal : undefined });
+    const out = await r.json();
+    return out.success ? !!out.suffisant : null;
+  } catch (e) {
+    return null;
+  } finally {
+    if (minuteur) clearTimeout(minuteur);
+  }
+}
+
+async function confirmerReceptionEspeces(total) {
+  const suffisant = await especesSuffisantes(total);
+  let detail = "";
+  if (suffisant === false) {
+    detail = `<p class="text-danger mb-0"><b>Il n'y a pas assez d'espèces pour payer cette réception.</b></p>`;
+  } else if (suffisant === null) {
+    detail = `<p class="text-muted mb-0">Hors ligne : les espèces disponibles ne peuvent pas être vérifiées maintenant.</p>`;
+  }
+  const r = await Swal.fire({
+    icon: "warning",
+    title: "Réception payée en espèces ?",
+    html: `<p>La case <b>« Fourniture à dette »</b> n'est pas cochée : cette réception sera enregistrée
+           comme <b>payée en espèces</b>.</p>${detail}
+           <p class="mt-2 mb-0">Si le fournisseur n'est pas payé maintenant, choisissez « Fourniture à dette ».</p>`,
+    showCancelButton: true,
+    showCloseButton: true,
+    confirmButtonText: "Payée en espèces",
+    cancelButtonText: "Fourniture à dette",
+    focusCancel: true,
+  });
+  if (r.value || r.isConfirmed) return "especes";
+  if (r.dismiss === Swal.DismissReason.cancel) return "dette";
+  return "annuler";
+}
+
 /* ---------- Valider : enregistrement LOCAL (puis synchro) ---------- */
 document.getElementById("btnValiderReception").addEventListener("click", async function(){
   if (!panierR.length) { Swal.fire({icon:"warning", title:"Panier vide !"}); return; }
@@ -883,6 +928,18 @@ document.getElementById("btnValiderReception").addEventListener("click", async f
   }
 
   const total = parseInt((montantTotalEl.value||"0").toString().replace(/\s/g,'')) || 0;
+
+  // Réception payée en espèces : elle sort de l'argent du patron. On le rappelle
+  // toujours (même hors ligne) pour qu'une fourniture à dette ne soit pas
+  // enregistrée en espèces par oubli de la case ; en ligne, on signale aussi
+  // s'il n'y a pas assez d'espèces (sans montrer de montant).
+  let detteCocheeIci = false;
+  if (!(isDette && isDette.checked)) {
+    const choix = await confirmerReceptionEspeces(total);
+    if (choix === "annuler") return;
+    if (choix === "dette") { isDette.checked = true; detteCocheeIci = true; }
+  }
+
   const livraisonData = {
     id_local: (typeof _idLocalUnique === "function") ? _idLocalUnique() : (Date.now() + "_" + Math.floor(Math.random() * 100000) + "_" + Math.floor(Math.random() * 100000)), // repli local si offline-core.js pas encore charge/mis a jour
     lignes: panierR,
@@ -902,6 +959,7 @@ document.getElementById("btnValiderReception").addEventListener("click", async f
   if (window.offlineSync) window.offlineSync.syncLivraisonsOffline();
 
   panierR = []; afficherPanierR(); rebuildHiddenFormset(); montantTotalEl.value = 0; inputR.focus();
+  if (detteCocheeIci) isDette.checked = false;  // choix valable pour cette réception seulement
   toastr.success("✅ Facture enregistrée localement !");
 });
 

@@ -71,6 +71,23 @@
     <div class="row text-center">
       <h4 class="text-danger" id="montantDepense">Total : </h4>
     </div>
+    <div class="row justify-content-center mb-2" id="controleCaissier" style="display: none;">
+      <div class="col-md-8">
+        <table class="table table-sm table-bordered text-center mb-0">
+          <thead>
+            <tr><th>À verser (ventes encaissées + paiements clients − dépenses − retours)</th><th>Versé</th><th>Manque</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td id="controleAVerser"></td>
+              <td id="controleVerse"></td>
+              <td id="controleManque" class="font-weight-bold"></td>
+            </tr>
+          </tbody>
+        </table>
+        <small class="text-muted">Pour la période et l'agent choisis. Les ventes d'un jour versées le lendemain peuvent créer un écart sur une seule journée.</small>
+      </div>
+    </div>
     <div class="row">
       <div class="col-md-12">
         <div class="card card-primary">
@@ -153,6 +170,20 @@
     $(document).ready(function () {
     bsCustomFileInput.init();
     });
+
+    // Contrôle du caissier : à verser / versé / manque
+    function afficherControleCaissier(response) {
+      if (typeof response.a_verser === "undefined") return;
+      const f = (n) => Number(n || 0).toLocaleString("fr-FR");
+      $('#controleAVerser').text(f(response.a_verser));
+      $('#controleVerse').text(f(response.verse));
+      const manque = Number(response.manque || 0);
+      $('#controleManque')
+        .text(manque < 0 ? f(-manque) + " versé en plus" : f(manque))
+        .toggleClass('text-danger', manque > 0)
+        .toggleClass('text-success', manque <= 0);
+      $('#controleCaissier').show();
+    }
 
 
     $(document).ready(function () {
@@ -244,7 +275,9 @@
               montantDepense +=data.montant;
             });
             $('#montantDepense').html("Total : "+ montantDepense.toLocaleString());
-          } else {
+          }
+          afficherControleCaissier(response);
+          if (!(response.patients && response.patients.length > 0)) {
             patientsTable.append('<tr><td colspan="14" class="text-center">Aucun ligne trouvée.</td></tr>');
           }
         },
