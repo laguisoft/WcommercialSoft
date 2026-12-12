@@ -2017,6 +2017,19 @@ INSERT INTO `pret` (`CODEPR`, `CODEU`, `NUMCLI`, `MTNTPR`, `DATEPR`, `DATEECH`, 
         self.assertEqual(CommandeProduit.all_objects.get(entreprise=self.entreprise).produit, patte2)
         self.assertIn("PATTE (2)", sortie)
 
+    def test_ancienne_version_sans_dette_maximale_ni_pourcentage(self):
+        # Anciennes versions de l'application C# : table client sans ces colonnes
+        ancien = self.DUMP.replace(
+            "INSERT INTO `client` (`CodeCl`, `Nom`, `Sexe`, `Tel`, `Adresse`, `Email`, `Societe`, `Matricule`, `Pourcentage`, `detteMaximal`) VALUES\n"
+            "(1, 'Client Legacy', 'F', 620000000, 'Kaloum', '', 1, 'M-01', 0, 0);",
+            "INSERT INTO `client` (`CodeCl`, `Nom`, `Sexe`, `Tel`, `Adresse`) VALUES\n(1, 'Client Legacy', 'F', 620000000, 'Kaloum');")
+        self.assertNotEqual(ancien, self.DUMP)
+        with open(self.chemin, "w", encoding="utf-8") as f:
+            f.write(ancien)
+        self._importer()
+        client = Client.all_objects.get(nom="Client Legacy")
+        self.assertEqual((client.detteMaximale, client.pourcentage, client.matricule), (0, 0, None))
+
     def test_dry_run_necrit_rien(self):
         self._importer(dry_run=True)
         self.assertFalse(Produit.all_objects.filter(entreprise=self.entreprise).exists())

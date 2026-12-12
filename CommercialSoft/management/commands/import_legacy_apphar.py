@@ -257,13 +257,14 @@ class Command(BaseCommand):
                     entreprise=entreprise,
                     nom=row['Nom'].strip(),
                     defaults=dict(
-                        societe=societe_par_numero.get(row['Societe']),
-                        telephone=_tel(row['Tel']),
-                        adresse=_texte(row['Adresse']),
-                        email=_texte(row['Email']),
-                        matricule=_texte(row['matricule']),
-                        pourcentage=row['Pourcentage'],
-                        detteMaximale=row['detteMaximal'],
+                        # Colonnes absentes dans les anciennes versions de l'application : valeurs par défaut
+                        societe=societe_par_numero.get(row.get('Societe')),
+                        telephone=_tel(row.get('Tel')),
+                        adresse=_texte(row.get('Adresse')),
+                        email=_texte(row.get('Email')),
+                        matricule=_texte(row.get('matricule')),
+                        pourcentage=row.get('Pourcentage') or 0,
+                        detteMaximale=row.get('detteMaximal') or 0,
                     ),
                 )
                 client_par_codecl[row['CodeCl']] = client
@@ -345,11 +346,11 @@ class Command(BaseCommand):
                         prixDetail=row['PRXDP'],
                         date=row['DATEENGP'],
                         datePeremption=row['DATEPERP'],
-                        seuil=row['Seuil'] or 0,
-                        commentaire=_texte(row['OBS']),
+                        seuil=row.get('Seuil') or 0,
+                        commentaire=_texte(row.get('OBS')),
                         # Cumul des entrées : parfois négatif dans l'ancienne base
                         # (refusé par le nouveau modèle) ; ramené à 0.
-                        quantiteTotal=max(row['QteTotalEntrer'] or 0, 0),
+                        quantiteTotal=max(row.get('QteTotalEntrer') or 0, 0),
                     )
                     par_libelle[libelle] = produit
                     nouveaux_produits.append(produit)
