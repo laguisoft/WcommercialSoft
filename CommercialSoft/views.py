@@ -4274,6 +4274,27 @@ def convert_html_to_pdf(source_html, output_filename):
 
     return pisa_status.err
 
+def reponse_pdf_en_memoire(template_name, context, filename):
+    """PDF fabriqué en mémoire (et non dans un fichier au nom fixe, que deux
+    impressions simultanées se disputaient : un caissier pouvait recevoir le
+    ticket d'un autre)."""
+    tampon = BytesIO()
+    pisa.CreatePDF(get_template(template_name).render(context), dest=tampon, link_callback=pdf_link_callback)
+    response = HttpResponse(tampon.getvalue(), content_type='application/pdf')
+    response['Content-Disposition'] = f'inline; filename="{filename}"'
+    return response
+
+
+def situation_credit_vente(commande):
+    """Vente à crédit : (True, avance payée à la vente, reste à payer) ; sinon (False, 0, 0).
+    Le reste est le prêt créé par la vente ; l'avance, le net moins ce reste."""
+    if getattr(commande, 'typePayement', None) != 'Pret':
+        return False, 0, 0
+    net = max(0, (commande.montant or 0) - (commande.remise or 0))
+    reste = PretClient.objects.filter(commande=commande).aggregate(t=Sum('montant'))['t'] or 0
+    return True, max(0, net - reste), reste
+
+
 def generate_pdf_from_template(template_name, context, output_filename):
     # Charge le fichier HTML à partir du répertoire templates
     template = get_template(template_name)
@@ -4299,20 +4320,15 @@ def recu(request, pk):
     net=total-commande.remise 
     net_formatte = intcomma(net).replace(",", ".")
     infoBoutique=request.entreprise
-    context = {'listes': produits,'total':total_formatte,'net':net_formatte,'remise':commande.remise,'boutique':infoBoutique,'commande':commande}
+    est_pret, verse, reste = situation_credit_vente(commande)
+    context = {'listes': produits,'total':total_formatte,'net':net_formatte,'remise':commande.remise,'boutique':infoBoutique,'commande':commande,
+               'est_pret': est_pret, 'montant_verse': intcomma(verse).replace(",", "."), 'montant_restant': intcomma(reste).replace(",", ".")}
     
     # Chemin vers le fichier HTML dans le répertoire templates
     template_name = 'CommercialSoft/recuVente.html'  # Chemin relatif à partir du répertoire templates
     output_filename = 'facture.pdf'  # Nom du fichier PDF généré
     
-    # Générer le PDF à partir du template
-    generate_pdf_from_template(template_name, context, output_filename)
-
-    # Renvoyer le fichier PDF comme réponse HTTP
-    with open(output_filename, 'rb') as pdf_file:
-        response = HttpResponse(pdf_file.read(), content_type='application/pdf')
-        response['Content-Disposition'] = f'inline; filename="{output_filename}"'
-        return response
+    return reponse_pdf_en_memoire(template_name, context, output_filename)
     
 
 
@@ -4369,29 +4385,32 @@ def recu_offline(request):
                 commande["client"] = Client.objects.get(id=client_id)
             except Client.DoesNotExist:
                 commande["client"] = f"Client #{client_id}"
+        if not commande["client"] and data.get("nomClientSimple"):
+            commande["client"] = data["nomClientSimple"] + (f" ({data['telClient']})" if data.get("telClient") else "")
 
         infoBoutique = request.entreprise
 
+        est_pret = data.get("typePayement") == "Pret"
+        try:
+            verse = min(max(int(str(data.get("montantVerse") or 0).replace(" ", "")), 0), max(net, 0))
+        except ValueError:
+            verse = 0
         context = {
             "listes": produits,
             "total": total_formatte,
             "net": net_formatte,
             "remise": remise,
             "boutique": infoBoutique,
-            "commande": commande
+            "commande": commande,
+            "est_pret": est_pret,
+            "montant_verse": intcomma(verse).replace(",", "."),
+            "montant_restant": intcomma(max(net - verse, 0)).replace(",", "."),
         }
 
         template_name = 'CommercialSoft/recuVente.html'
         output_filename = 'recu_offline.pdf'
 
-        # 🔥 Générer le PDF
-        generate_pdf_from_template(template_name, context, output_filename)
-
-        # 🔥 Lire le fichier et le renvoyer comme HttpResponse
-        with open(output_filename, 'rb') as pdf_file:
-            response = HttpResponse(pdf_file.read(), content_type='application/pdf')
-            response['Content-Disposition'] = f'inline; filename="{output_filename}"'
-            return response
+        return reponse_pdf_en_memoire(template_name, context, output_filename)
 
     except Exception as e:
         return HttpResponse(f"Erreur lors de la génération du reçu : {str(e)}", status=400)
@@ -5663,6 +5682,12 @@ def pdf_facture_proforma_2(request, commande_id):
             'client': client.nom if client else "",
             'numero_client': client.telephone if client else "",
         }
+        est_pret, verse, reste = situation_credit_vente(commande)
+        context.update({
+            'est_pret': est_pret,
+            'montant_verse': "{:,}".format(verse).replace(",", " "),
+            'montant_restant': "{:,}".format(reste).replace(",", " "),
+        })
 
         # ✅ 9️⃣ Génération du PDF
         return generate_pdf_response_vrais("CommercialSoft/pdfFactureProforma.html", context)

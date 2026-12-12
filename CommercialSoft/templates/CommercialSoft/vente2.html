@@ -1061,6 +1061,64 @@ function getDateTimeNow() {
   return `${j}/${m}/${a} à ${h}:${min}`;
 }
 
+// Partage du ticket : PDF du ticket (si en ligne) envoyé par le menu de partage du
+// téléphone, sinon message WhatsApp avec le détail du ticket en texte.
+function scriptPartageTicket(venteData, boutique) {
+  const fmt = (n) => Number(n || 0).toLocaleString("fr-FR");
+  const net = Number(venteData.montant || 0), remise = Number(venteData.remise || 0);
+  const lignes = [`*{{ boutique.nom|escapejs }}*`,
+                  `Reçu N° ${venteData.id || "____"} – ${venteData.date || ""}`];
+  const client = (boutique && boutique.nomClientSimple) || venteData.clientNom || "";
+  if (client && client !== "---------") lignes.push(`Client : ${client}`);
+  if (boutique && boutique.telClient) lignes.push(`Tél : ${boutique.telClient}`);
+  lignes.push("");
+  (venteData.lignes || []).forEach((it) => lignes.push(`• ${it.nom} : ${it.quantite} × ${fmt(it.prix)} = ${fmt(it.total)}`));
+  lignes.push("", `Total : ${fmt(net + remise)}`);
+  if (remise) lignes.push(`Remise : ${fmt(remise)}`);
+  lignes.push(`*Net : ${fmt(net)} GNF*`);
+  if (venteData.typePayement === "Pret") {
+    const verse = Math.min(Number(venteData.montantVerse || 0), net);
+    lignes.push(`Versé : ${fmt(verse)}`, `*Reste à payer : ${fmt(net - verse)} GNF*`);
+  }
+  lignes.push("", "Merci pour votre confiance !");
+  const jeton = (document.querySelector("[name=csrfmiddlewaretoken]") || {}).value || "";
+  const donnees = Object.assign({}, venteData, {
+    nomClientSimple: boutique && boutique.nomClientSimple, telClient: boutique && boutique.telClient });
+  const js = (v) => JSON.stringify(v).replace(/</g, "\\u003c");
+  return `
+    (function () {
+      const texte = ${js(lignes.join("\n"))};
+      const donnees = ${js(donnees)};
+      const jeton = ${js(jeton)};
+      // PDF du ticket préparé dès l'ouverture : au clic, le partage part tout de suite
+      // (un navigateur refuse d'ouvrir le partage ou WhatsApp longtemps après le clic)
+      let fichier = null;
+      (async function () {
+        try {
+          const fd = new FormData();
+          fd.append("csrfmiddlewaretoken", jeton);
+          fd.append("jsonData", JSON.stringify(donnees));
+          const r = await fetch("{% url 'recu_offline' %}", { method: "POST", body: fd, credentials: "same-origin" });
+          if (r.ok && (r.headers.get("Content-Type") || "").indexOf("pdf") !== -1) {
+            fichier = new File([await r.blob()], "ticket.pdf", { type: "application/pdf" });
+          }
+        } catch (e) {}
+      })();
+      document.getElementById("btnWhatsappTicket").onclick = function () {
+        if (fichier && navigator.canShare && navigator.canShare({ files: [fichier] })) {
+          navigator.share({ files: [fichier], text: texte }).catch(function (e) {
+            if (!e || e.name !== "AbortError") window.open("https://wa.me/?text=" + encodeURIComponent(texte), "_blank");
+          });
+          return;
+        }
+        window.open("https://wa.me/?text=" + encodeURIComponent(texte), "_blank");
+        const aide = document.getElementById("aideTicket");
+        aide.textContent = "Le détail du ticket est envoyé en message WhatsApp : choisissez le contact.";
+        aide.style.display = "block";
+      };
+    })();`;
+}
+
 function imprimerRecuLocal(venteData, boutique) {
   let contenu = `
   <!DOCTYPE html>
@@ -1130,9 +1188,20 @@ function imprimerRecuLocal(venteData, boutique) {
             padding: 0;
             color: black;
         }
+        .barre-ticket { display: flex; gap: 6px; padding: 6px; background: #1977cc; }
+        .barre-ticket button { flex: 1; border: 0; border-radius: 4px; padding: 8px; font-size: 14px; font-weight: bold; cursor: pointer; }
+        .barre-ticket .imprimer { background: #fff; color: #1977cc; }
+        .barre-ticket .whatsapp { background: #25d366; color: #fff; }
+        .aide-ticket { display: none; background: #fff3cd; color: #664d03; padding: 6px; font-size: 12px; }
+        @media print { .barre-ticket, .aide-ticket { display: none !important; } }
     </style>
   </head>
   <body>
+    <div class="barre-ticket">
+      <button type="button" class="imprimer" onclick="window.print()">🖨️ Imprimer</button>
+      <button type="button" class="whatsapp" id="btnWhatsappTicket">WhatsApp</button>
+    </div>
+    <div class="aide-ticket" id="aideTicket"></div>
     <div class="container">
 
         <div class="header">
@@ -1207,6 +1276,7 @@ function imprimerRecuLocal(venteData, boutique) {
             <p><strong> Merci pour votre confiance !</strong></p>
         </div>
     </div>
+  <script>${scriptPartageTicket(venteData, boutique)}<\/script>
   </body>
   </html>`;
 

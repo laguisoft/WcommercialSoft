@@ -3032,3 +3032,47 @@ class AjoutRapideTests(TestCase):
         self.assertEqual(r.status_code, 403)
         self.assertFalse(Fournisseur.all_objects.filter(nom="X").exists())
         self.assertEqual(self.client.get(reverse("ajoutRapide", args=["inconnu"])).status_code, 404)
+
+
+class VenteCreditAvanceFactureTests(TestCase):
+    """Vente à crédit avec avance : les factures (ticket et A4) montrent l'avance et le reste."""
+
+    def setUp(self):
+        self.entreprise = Entreprise.objects.create(nom="Boutique Avance", ville="Conakry")
+        self.user = get_user_model().objects.create_user(username="vendeur_avance", password="secret123", entreprise=self.entreprise)
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="CommercialSoft"))
+        self.client.login(username="vendeur_avance", password="secret123")
+        self.cli = Client.objects.create(entreprise=self.entreprise, nom="Mariama", pourcentage=0, detteMaximale=0)
+        self.produit = Produit.objects.create(entreprise=self.entreprise, libelle="Riz", quantite=50,
+                                              prixAchat=100, prixEnGros=150, prixDetail=200)
+        r = self.client.post(reverse("sync_ventes"), content_type="application/json", data=json.dumps({
+            "id_local": "avance-1", "montant": 2000, "remise": 0, "typeVente": "detail", "typePayement": "Pret",
+            "client": self.cli.id, "montantVerse": 500, "dateEcheance": "2026-12-31", "date": "2026-12-12",
+            "lignes": [{"produit_id": self.produit.id, "quantite": 10, "prix": 200}]}))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.vente = Commande.all_objects.get(client_uid="avance-1")
+
+    def test_situation_credit(self):
+        from .views import situation_credit_vente
+        self.assertEqual(situation_credit_vente(self.vente), (True, 500, 1500))
+
+    def test_ticket_et_facture_a4(self):
+        from unittest import mock
+        from . import views
+        rendus = {}
+        def capture(nom, contexte, *args):
+            rendus[nom] = contexte
+            from django.http import HttpResponse
+            return HttpResponse(b"%PDF", content_type="application/pdf")
+        with mock.patch.object(views, "generate_pdf_response_vrais", side_effect=capture):
+            self.client.get(reverse("pdf_facture_proforma_2", args=[self.vente.id]))
+        a4 = rendus["CommercialSoft/pdfFactureProforma.html"]
+        self.assertEqual((a4["est_pret"], a4["montant_verse"], a4["montant_restant"]), (True, "500", "1 500"))
+        from django.template.loader import render_to_string
+        html = render_to_string("CommercialSoft/recuVente.html", {
+            "listes": [], "est_pret": True, "montant_verse": "500", "montant_restant": "1.500"})
+        self.assertNotIn("Reste", html)  # pas de lignes : rien affiché
+        r = self.client.post(reverse("recu_offline"), {"jsonData": json.dumps({
+            "lignes": [{"nom": "Riz", "quantite": 10, "prix": 200}], "typePayement": "Pret", "montantVerse": 500,
+            "nomClientSimple": "Mariama", "telClient": "620"})})
+        self.assertEqual(r["Content-Type"], "application/pdf")

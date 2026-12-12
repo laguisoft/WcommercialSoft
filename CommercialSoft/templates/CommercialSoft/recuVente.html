@@ -231,6 +231,16 @@
                         <td style="font-size: 15px; border: none; text-align: right; color: black;" ><h2>Net : </h2> </td>
                         <td colspan="3" style="font-size: 15px; text-align: left; border: none; color: black;"><h2>{{ net}}</h2> </td>
                     </tr>
+                    {% if est_pret %}
+                    <tr style="border: none;">
+                        <td style="font-size: 14px; border: none; text-align: right; color: black;" ><h2>Versé : </h2> </td>
+                        <td colspan="3" style="font-size: 14px; text-align: left; border: none; color: black;"><h2>{{ montant_verse }}</h2> </td>
+                    </tr>
+                    <tr style="border: none;">
+                        <td style="font-size: 15px; border: none; text-align: right; color: black;" ><h2>Reste : </h2> </td>
+                        <td colspan="3" style="font-size: 15px; text-align: left; border: none; color: black;"><h2>{{ montant_restant }}</h2> </td>
+                    </tr>
+                    {% endif %}
                   {% else %}
                     <tr>
                       <td colspan="4" >Aucune ligne disponible.</td>
