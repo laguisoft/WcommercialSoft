@@ -69,6 +69,14 @@ def _texte(valeur):
     return valeur or None
 
 
+def _cle_libelle(libelle):
+    """Libellé comparé comme le fait MySQL (unicité) : sans accents, sans
+    majuscules, sans espaces de fin. « PÄTE » et « Pate » sont le même nom."""
+    import unicodedata
+    texte = unicodedata.normalize('NFKD', str(libelle or ''))
+    return ''.join(c for c in texte if not unicodedata.combining(c)).casefold().rstrip()
+
+
 def _tel(valeur):
     if not valeur:
         return None
@@ -313,28 +321,31 @@ class Command(BaseCommand):
 
             # -------------------------------------------------------------- Produit
             # Créés par lots (une requête par produit était trop lente sur MySQL)
-            par_libelle = {p.libelle: p for p in Produit.all_objects.filter(entreprise=entreprise)}
+            par_cle = {_cle_libelle(p.libelle): p for p in Produit.all_objects.filter(entreprise=entreprise)}
             libelle_par_codep = {}
             nouveaux_produits = []
             quantites_totales_negatives = 0
             for row in lignes('produit'):
                 libelle = row['LIBP'].strip()
-                existant = par_libelle.get(libelle)
+                existant = par_cle.get(_cle_libelle(libelle))
                 if existant and (existant.codebare or '').strip() != (row['CODEP'] or '').strip():
                     # Même libellé mais autre produit (code différent) : le
                     # libellé est unique dans le nouveau modèle, on le distingue
                     # au lieu de fusionner deux produits différents.
                     n = 2
-                    while f"{libelle[:55]} ({n})" in par_libelle:
+                    while _cle_libelle(f"{libelle[:55]} ({n})") in par_cle:
                         n += 1
                     nouveau_libelle = f"{libelle[:55]} ({n})"
                     avertissements.append(
-                        f"Libellé « {libelle} » porté par deux produits différents (codes "
-                        f"{existant.codebare.strip()} et {row['CODEP'].strip()}) : le second est importé "
+                        f"Libellé « {libelle} » porté par deux produits différents (« {existant.libelle} », codes "
+                        f"{(existant.codebare or '').strip()} et {(row['CODEP'] or '').strip()}) : le second est importé "
                         f"sous « {nouveau_libelle} »."
                     )
                     libelle = nouveau_libelle
-                if libelle not in par_libelle:
+                    existant = None
+                if existant is not None:
+                    libelle = existant.libelle  # même produit (même code) : on reprend son nom exact
+                else:
                     produit = Produit(
                         entreprise=entreprise,
                         libelle=libelle,
@@ -352,7 +363,7 @@ class Command(BaseCommand):
                         # (refusé par le nouveau modèle) ; ramené à 0.
                         quantiteTotal=max(row.get('QteTotalEntrer') or 0, 0),
                     )
-                    par_libelle[libelle] = produit
+                    par_cle[_cle_libelle(libelle)] = produit
                     nouveaux_produits.append(produit)
                 if (row['QteTotalEntrer'] or 0) < 0:
                     quantites_totales_negatives += 1

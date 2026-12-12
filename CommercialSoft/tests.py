@@ -2030,6 +2030,20 @@ INSERT INTO `pret` (`CODEPR`, `CODEU`, `NUMCLI`, `MTNTPR`, `DATEPR`, `DATEECH`, 
         client = Client.all_objects.get(nom="Client Legacy")
         self.assertEqual((client.detteMaximale, client.pourcentage, client.matricule), (0, 0, None))
 
+    def test_libelles_differant_par_accent_ou_majuscule(self):
+        # MySQL tient « PÄTE » et « pate » pour le même libellé (unicité) : 1062 Duplicate entry
+        produits = ("INSERT INTO `produit` (`CODEP`, `CODET`, `LIBP`, `QTEP`, `PRXGP`, `PRXDP`, `DATEENGP`, `DATEPERP`, "
+                    "`OBS`, `Seuil`, `PRXACHAT`, `QteTotalEntrer`) VALUES\n"
+                    "('P7', 1, 'PATE TRIPLE ACTION', 1, 900, 1000, '2025-01-01', '2027-01-01', '', 0, 500, 1),\n"
+                    "('P8', 1, 'PÄTE TRIPLE ACTION', 2, 900, 1000, '2025-01-01', '2027-01-01', '', 0, 500, 2),\n"
+                    "('P7', 1, 'Pâte triple action ', 3, 900, 1000, '2025-01-01', '2027-01-01', '', 0, 500, 3);\n")
+        with open(self.chemin, "w", encoding="utf-8") as f:
+            f.write(self.DUMP + produits)
+        sortie = self._importer()
+        libelles = sorted(Produit.all_objects.filter(libelle__icontains="TRIPLE").values_list("libelle", "codebare"))
+        self.assertEqual(libelles, [("PATE TRIPLE ACTION", "P7"), ("PÄTE TRIPLE ACTION (2)", "P8")])
+        self.assertIn("PÄTE TRIPLE ACTION (2)", sortie)
+
     def test_dry_run_necrit_rien(self):
         self._importer(dry_run=True)
         self.assertFalse(Produit.all_objects.filter(entreprise=self.entreprise).exists())
