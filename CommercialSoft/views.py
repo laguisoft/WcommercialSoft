@@ -4321,7 +4321,12 @@ def recu(request, pk):
     net_formatte = intcomma(net).replace(",", ".")
     infoBoutique=request.entreprise
     est_pret, verse, reste = situation_credit_vente(commande)
+    # Vente sans client (comptant) : nom / téléphone saisis au moment d'imprimer
+    nom_libre = (request.GET.get('nom') or '').strip()[:100]
+    tel_libre = (request.GET.get('tel') or '').strip()[:30]
+    client_libre = (nom_libre + (f" ({tel_libre})" if tel_libre else "")).strip() if not commande.client_id else ""
     context = {'listes': produits,'total':total_formatte,'net':net_formatte,'remise':commande.remise,'boutique':infoBoutique,'commande':commande,
+               'client_libre': client_libre or tel_libre,
                'est_pret': est_pret, 'montant_verse': intcomma(verse).replace(",", "."), 'montant_restant': intcomma(reste).replace(",", ".")}
     
     # Chemin vers le fichier HTML dans le répertoire templates
@@ -5679,8 +5684,8 @@ def pdf_facture_proforma_2(request, commande_id):
             'remise': remise_formate,
             'total_net': total_net_formate,
             'date': commande.date.strftime("%d/%m/%Y à %H:%M") if hasattr(commande, 'date') else timezone.now().strftime("%d/%m/%Y à %H:%M"),
-            'client': client.nom if client else "",
-            'numero_client': client.telephone if client else "",
+            'client': client.nom if client else (request.GET.get('nom') or '').strip()[:100],
+            'numero_client': client.telephone if client else (request.GET.get('tel') or '').strip()[:30],
         }
         est_pret, verse, reste = situation_credit_vente(commande)
         context.update({

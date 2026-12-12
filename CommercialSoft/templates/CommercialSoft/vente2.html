@@ -264,6 +264,8 @@
                   </div>
                   <div class="card-footer clearfix text-center">
                     <button class="btn btn-primary" id="ajoutBouton">Ajouter</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm ml-1 ms-1" id="ajoutHorsBoutique"
+                            title="Produit que la boutique n'a pas encore : seulement sur la facture proforma">+ Hors boutique</button>
                   </div>
                 </div>
               </div>
@@ -715,17 +717,52 @@ async function ajouterAuPanier(produit = null) {
 
 
 // --- 🖼️ Affichage panier ---
+// --- Produit hors boutique (facture proforma seulement) ---
+document.getElementById("ajoutHorsBoutique").addEventListener("click", async function (e) {
+  e.preventDefault();
+  let nom = "", qte = "1", prix = "";
+  const retenir = (ev) => {
+    if (ev.target.id === "hbNom") nom = ev.target.value.trim();
+    if (ev.target.id === "hbQte") qte = ev.target.value;
+    if (ev.target.id === "hbPrix") prix = ev.target.value;
+  };
+  document.addEventListener("input", retenir);
+  const r = await Swal.fire({
+    title: "Produit hors boutique",
+    html: `<p class="mb-1" style="font-size:.9rem">Pour la facture proforma seulement : il ne sera pas enregistré à la validation.</p>
+           <input id="hbNom" class="swal2-input" placeholder="Nom du produit">
+           <input id="hbQte" class="swal2-input" type="number" min="1" value="1" placeholder="Quantité">
+           <input id="hbPrix" class="swal2-input" type="number" min="0" placeholder="Prix unitaire">`,
+    showCancelButton: true, confirmButtonText: "Ajouter", cancelButtonText: "Annuler",
+    preConfirm: () => {
+      if (!nom) { Swal.showValidationMessage("Indiquez le nom du produit."); return false; }
+      if (!(parseInt(qte, 10) > 0)) { Swal.showValidationMessage("La quantité doit être supérieure à 0."); return false; }
+      if (!(parseInt(prix, 10) >= 0) || prix === "") { Swal.showValidationMessage("Indiquez le prix unitaire."); return false; }
+      return true;
+    },
+  });
+  document.removeEventListener("input", retenir);
+  if (!(r.value || r.isConfirmed)) return;
+  const q = parseInt(qte, 10), p = parseInt(prix, 10);
+  panier.push({ produit_id: null, horsBoutique: true, nom: nom, quantite: q, prix: p, total: q * p, couleur: "table-warning" });
+  afficherPanier();
+});
+
 function afficherPanier() {
   let tbody = document.getElementById("livraison-produits");
   tbody.innerHTML = "";
   let num = 1;
   panier.forEach((item, index) => {
     let tr = document.createElement("tr");
-     tr.setAttribute("data-produit-id", item.produit_id); // ✅ on stocke l’ID ici
-     tr.setAttribute("class", item.couleur);
+     tr.setAttribute("data-produit-id", item.horsBoutique ? "" : item.produit_id); // ✅ on stocke l’ID ici
+     tr.setAttribute("class", item.couleur || "");
+     if (item.horsBoutique) {
+       tr.setAttribute("data-hors-boutique", "1");
+       tr.setAttribute("title", "Produit hors boutique : sur la facture proforma seulement, non enregistré à la validation");
+     }
     tr.innerHTML = `
-      <td class="text-center">${num}</td>
-      <td>${item.nom}</td>
+      <td class="text-center">${num}${item.horsBoutique ? ' <i class="fas fa-truck text-warning"></i>' : ""}</td>
+      <td>${$('<div>').text(item.nom).html()}</td>
       <td class="text-center" style="width:20%;">
         <input type="number" 
                class="form-control form-control-md text-center qte-input" 
@@ -930,6 +967,27 @@ async function validerVente() {
     return;
   }
 
+  // Produits hors boutique : seulement pour la facture proforma, jamais enregistrés
+  const lignesBoutique = panier.filter(item => !item.horsBoutique);
+  const nbHorsBoutique = panier.length - lignesBoutique.length;
+  if (lignesBoutique.length === 0) {
+    alert("Le panier ne contient que des produits hors boutique : rien à enregistrer "
+          + "(ils servent seulement à la facture proforma).");
+    return;
+  }
+  if (nbHorsBoutique) {
+    const remiseHB = parseFloat(document.getElementById("remise").value) || 0;
+    montant = Math.max(lignesBoutique.reduce((t, item) => t + item.total, 0) - remiseHB, 0);
+    if (!confirm(`${nbHorsBoutique} produit(s) hors boutique ne seront pas enregistrés `
+                 + `(facture proforma seulement). Enregistrer la vente des autres produits (${montant.toLocaleString("fr-FR")}) ?`)) {
+      return;
+    }
+    if (typePayementVal === "Pret" && montantVerse > montant) {
+      alert("Le montant versé ne peut pas dépasser le montant des produits de la boutique !");
+      return;
+    }
+  }
+
   // Refuser si un produit dépasse sa quantité maximale autorisée par vente
   let depassements = [];
   for (let item of panier) {
@@ -974,7 +1032,7 @@ async function validerVente() {
     let venteData = {
       id_local: (typeof _idLocalUnique === "function") ? _idLocalUnique() : (Date.now() + "_" + Math.floor(Math.random() * 100000) + "_" + Math.floor(Math.random() * 100000)), // identifiant unique ; repli local si offline-core.js pas encore charge/mis a jour
       entreprise: {{ boutique.id|default:"null" }},  // entreprise de la vente (contrôlée à la synchronisation)
-      lignes: panier,
+      lignes: lignesBoutique,
       // Utilise la date choisie dans le champ date de la vente (#idCommande)
       // si elle est renseignee, sinon la date du jour. Avant, cette valeur
       // etait ignoree et remplacee par la date du jour dans tous les cas,
@@ -1533,6 +1591,7 @@ $("#btnRetour").on("click", function () {
   if (!userConfirmed) return;
 
   $("#livraison-produits tr").each(function () {
+    if ($(this).attr("data-hors-boutique")) return;  // produit hors boutique : rien à retourner
     let produitNom = $(this).find("td:eq(1)").text().trim();
     let quantite = parseInt($(this).find("td:eq(2) input").val()) || 0;
 

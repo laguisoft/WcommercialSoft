@@ -3121,3 +3121,45 @@ class VenteCreditAvanceFactureTests(TestCase):
             "lignes": [{"nom": "Riz", "quantite": 10, "prix": 200}], "typePayement": "Pret", "montantVerse": 500,
             "nomClientSimple": "Mariama", "telClient": "620"})})
         self.assertEqual(r["Content-Type"], "application/pdf")
+
+
+class FactureClientSaisiTests(TestCase):
+    """Facture d'une vente : client de la vente si elle en a un ; sinon nom / téléphone saisis à l'impression."""
+
+    def setUp(self):
+        self.entreprise = Entreprise.objects.create(nom="Boutique Facture", ville="Conakry")
+        self.user = get_user_model().objects.create_user(username="vendeur_fact", password="secret123", entreprise=self.entreprise)
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="CommercialSoft"))
+        self.client.login(username="vendeur_fact", password="secret123")
+        self.vente = Commande.all_objects.create(entreprise=self.entreprise, user=self.user, montant=1000, montantAchat=0)
+
+    def _contexte(self, nom_url, **params):
+        from unittest import mock
+        from . import views
+        rendus = {}
+        def capture_a4(gabarit, contexte, *a):
+            rendus['ctx'] = contexte
+            from django.http import HttpResponse
+            return HttpResponse(b"%PDF", content_type="application/pdf")
+        def capture_ticket(gabarit, contexte, nom):
+            rendus['ctx'] = contexte
+            from django.http import HttpResponse
+            return HttpResponse(b"%PDF", content_type="application/pdf")
+        with mock.patch.object(views, "generate_pdf_response_vrais", side_effect=capture_a4), \
+             mock.patch.object(views, "reponse_pdf_en_memoire", side_effect=capture_ticket):
+            self.client.get(reverse(nom_url, args=[self.vente.id]), params)
+        return rendus['ctx']
+
+    def test_nom_et_telephone_saisis(self):
+        a4 = self._contexte("pdf_facture_proforma_2", nom="Fatou Camara", tel="622334455")
+        self.assertEqual((a4["client"], a4["numero_client"]), ("Fatou Camara", "622334455"))
+        ticket = self._contexte("commerce_recu", nom="Fatou Camara", tel="622334455")
+        self.assertEqual(ticket["client_libre"], "Fatou Camara (622334455)")
+
+    def test_client_de_la_vente_prioritaire(self):
+        c = Client.objects.create(entreprise=self.entreprise, nom="Mariama", telephone="620", pourcentage=0, detteMaximale=0)
+        self.vente.client = c
+        self.vente.save()
+        a4 = self._contexte("pdf_facture_proforma_2", nom="Autre", tel="1")
+        self.assertEqual((a4["client"], a4["numero_client"]), ("Mariama", "620"))
+        self.assertEqual(self._contexte("commerce_recu", nom="Autre")["client_libre"], "")

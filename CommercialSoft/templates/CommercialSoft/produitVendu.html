@@ -327,10 +327,10 @@
                         <i class="fas fa-cogs"></i>
                       </button>
                       <div class="dropdown-menu">
-                        <a class="dropdown-item" data-pdf target="_blank" href="${recuUrl}" title="imprimer">
+                        <a class="dropdown-item imprimer-facture" target="_blank" href="${recuUrl}" data-client="${$('<div>').text(data.client || '').html()}" title="imprimer">
                           <i class="fas fa-print text-warning"></i> Ticket
                         </a>
-                        <a class="dropdown-item" data-pdf target="_blank" href="${recuA4Url}" title="imprimer">
+                        <a class="dropdown-item imprimer-facture" target="_blank" href="${recuA4Url}" data-client="${$('<div>').text(data.client || '').html()}" title="imprimer">
                           <i class="fas fa-print text-warning"></i> Facture A4
                         </a>
                         <a class="dropdown-item" href="${excelUrl}" title="Facture en Excel, à importer dans la réception d'un client qui utilise l'application">
@@ -645,4 +645,32 @@ $(document).ready(function() {
 </script>
 
 
-  {% endblock %}
+  <script>
+  // Impression d'une facture : vente avec client (dont les ventes à crédit) -> son nom sort
+  // automatiquement ; vente sans client -> on peut saisir le nom et le téléphone.
+  document.addEventListener("click", async function (e) {
+    const lien = e.target.closest && e.target.closest("a.imprimer-facture");
+    if (!lien) return;
+    e.preventDefault();
+    if (lien.dataset.client) { ouvrirPdfUrl(lien.href); return; }
+    let nom = "", tel = "";
+    const retenir = (ev) => {
+      if (ev.target.id === "factureNomClient") nom = ev.target.value.trim();
+      if (ev.target.id === "factureTelClient") tel = ev.target.value.trim();
+    };
+    document.addEventListener("input", retenir);
+    const r = await Swal.fire({
+      title: "Client de la facture",
+      html: `<input id="factureNomClient" class="swal2-input" placeholder="Nom du client (facultatif)">
+             <input id="factureTelClient" class="swal2-input" placeholder="Téléphone (facultatif)">`,
+      showCancelButton: true, confirmButtonText: "Imprimer", cancelButtonText: "Annuler",
+    });
+    document.removeEventListener("input", retenir);
+    if (!(r.value || r.isConfirmed)) return;
+    const adresse = new URL(lien.href, window.location.href);
+    if (nom) adresse.searchParams.set("nom", nom);
+    if (tel) adresse.searchParams.set("tel", tel);
+    ouvrirPdfUrl(adresse.toString());
+  });
+</script>
+{% endblock %}

@@ -193,6 +193,8 @@
         <h1 style="color: black;font-size: 14px; padding: 0px; margin: 0px;">N° : {{commande.id}}</h1>
         {% if commande.client %}
         <h3 style="color: black;font-size: 15px; padding: 0px; margin: 0px;">Client : {{commande.client}}</h3>
+        {% elif client_libre %}
+        <h3 style="color: black;font-size: 15px; padding: 0px; margin: 0px;">Client : {{ client_libre }}</h3>
         {% else %}
         <h2 style="color: black;font-size: 15px; padding: 0px; margin: 0px;">Client : __________________</h2>
         {% endif %}
