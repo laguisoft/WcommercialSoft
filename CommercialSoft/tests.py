@@ -2044,6 +2044,24 @@ INSERT INTO `pret` (`CODEPR`, `CODEU`, `NUMCLI`, `MTNTPR`, `DATEPR`, `DATEECH`, 
         self.assertEqual(libelles, [("PATE TRIPLE ACTION", "P7"), ("PÄTE TRIPLE ACTION (2)", "P8")])
         self.assertIn("PÄTE TRIPLE ACTION (2)", sortie)
 
+    def test_ventes_et_lignes_negatives_ecartees(self):
+        # MySQL refusait tout l'import : « 1264 Out of range value for column 'montant' »
+        supplement = (
+            "INSERT INTO `vente` (`CODEV`, `CODEPHAR`, `CODEU`, `REMISEV`, `MONTANTV`, `DATEV`, `TypeV`, `CodeCl`, "
+            "`MontantAchat`, `typePayement`, `NomClient`) VALUES\n"
+            "(2, 1, 1, 0, -500, '2025-06-02', 'Detail', 1, -250, 'Espece', 'Client Legacy');\n"
+            "INSERT INTO `consommer` (`CODEP`, `CODEV`, `QTEV`, `DATEV`, `prixVente`, `QteNonPayer`) VALUES\n"
+            "('P1', 2, 1, '2025-06-02', 500, 0),\n"
+            "('P1', 1, -1, '2025-06-01', 1000, 0);\n")
+        with open(self.chemin, "w", encoding="utf-8") as f:
+            f.write(self.DUMP + supplement)
+        sortie = self._importer()
+        self.assertEqual(Commande.all_objects.filter(client_uid__startswith="apphar:").count(), 1)
+        self.assertEqual(CommandeProduit.all_objects.count(), 1)
+        self.assertIn("1 vente(s) à montant négatif", sortie)
+        self.assertIn("#2 (-500 GNF", sortie)
+        self.assertIn("1 ligne(s) de vente à quantité ou prix négatif", sortie)
+
     def test_dry_run_necrit_rien(self):
         self._importer(dry_run=True)
         self.assertFalse(Produit.all_objects.filter(entreprise=self.entreprise).exists())

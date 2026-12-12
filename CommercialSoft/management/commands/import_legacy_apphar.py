@@ -77,6 +77,12 @@ def _cle_libelle(libelle):
     return ''.join(c for c in texte if not unicodedata.combining(c)).casefold().rstrip()
 
 
+def _negatif(*valeurs):
+    """Une valeur négative ne rentre pas dans les champs positifs du nouveau
+    modèle (MySQL : « 1264 Out of range value ») : la ligne est écartée."""
+    return any((v or 0) < 0 for v in valeurs)
+
+
 def _tel(valeur):
     if not valeur:
         return None
@@ -271,8 +277,8 @@ class Command(BaseCommand):
                         adresse=_texte(row.get('Adresse')),
                         email=_texte(row.get('Email')),
                         matricule=_texte(row.get('matricule')),
-                        pourcentage=row.get('Pourcentage') or 0,
-                        detteMaximale=row.get('detteMaximal') or 0,
+                        pourcentage=max(row.get('Pourcentage') or 0, 0),
+                        detteMaximale=max(row.get('detteMaximal') or 0, 0),
                     ),
                 )
                 client_par_codecl[row['CodeCl']] = client
@@ -357,7 +363,7 @@ class Command(BaseCommand):
                         prixDetail=row['PRXDP'],
                         date=row['DATEENGP'],
                         datePeremption=row['DATEPERP'],
-                        seuil=row.get('Seuil') or 0,
+                        seuil=max(row.get('Seuil') or 0, 0),
                         commentaire=_texte(row.get('OBS')),
                         # Cumul des entrées : parfois négatif dans l'ancienne base
                         # (refusé par le nouveau modèle) ; ramené à 0.
@@ -405,7 +411,11 @@ class Command(BaseCommand):
 
             # -------------------------------------------------------- LivraisonProduit
             livraison_produits = []
+            lignes_livrees_negatives = 0
             for row in lignes('livrer'):
+                if _negatif(row['QTELIVRER'], row['Prix']):
+                    lignes_livrees_negatives += 1
+                    continue
                 livraison = livraison_par_codeliv.get(row['CODELIV'])
                 produit = produit_par_codep.get(row['CODEP'])
                 if livraison is None or produit is None:
@@ -420,14 +430,25 @@ class Command(BaseCommand):
                     produit=produit,
                     quantite=row['QTELIVRER'],
                     prix=row['Prix'],
-                    prixEnGros=produit.prixEnGros,
-                    prixDetail=produit.prixDetail,
+                    prixEnGros=max(produit.prixEnGros or 0, 0),
+                    prixDetail=max(produit.prixDetail or 0, 0),
                 ))
+            if lignes_livrees_negatives:
+                avertissements.append(
+                    f"{lignes_livrees_negatives} ligne(s) de réception à quantité ou prix négatif : non importées.")
             LivraisonProduit.objects.bulk_create(livraison_produits, batch_size=1000)
 
             # ----------------------------------------------------------- Commande
             commande_par_codev = {}
+            # Le nouveau modèle n'accepte pas de vente à montant négatif (retours /
+            # corrections de l'ancienne application) : MySQL refusait tout l'import
+            # (« 1264 Out of range value for column 'montant' »). Ces ventes sont
+            # écartées et signalées.
+            ventes_negatives = []
             for row in ventes_src:
+                if (row['MONTANTV'] or 0) < 0:
+                    ventes_negatives.append(row)
+                    continue
                 user = user_par_codeu.get(row['CODEU'])
                 client = client_par_codecl.get(row['CodeCl'])
                 if user is None:
@@ -440,23 +461,39 @@ class Command(BaseCommand):
                     entreprise=entreprise,
                     user=user,
                     client=client,
-                    montant=row['MONTANTV'],
-                    remise=row['REMISEV'] or 0,
+                    montant=row['MONTANTV'] or 0,
+                    remise=max(row['REMISEV'] or 0, 0),
                     date=_datetime_aware(row['DATEV']),
                     typeVente='detail' if row['TypeV'].strip().lower() == 'detail' else 'en gros',
                     typePayement=row['typePayement'].strip(),
-                    montantAchat=row['MontantAchat'],
+                    montantAchat=max(row['MontantAchat'] or 0, 0),
                     # Repère unique (entreprise, client_uid) : un même import ne
                     # peut pas être enregistré deux fois.
                     client_uid=f"apphar:{row['CODEV']}",
                 )
+            if ventes_negatives:
+                def gnf(n):
+                    return f"{n:,}".replace(",", " ")
+                exemples = ", ".join(f"#{r['CODEV']} ({gnf(r['MONTANTV'])} GNF le {r['DATEV']})" for r in ventes_negatives[:15])
+                avertissements.append(
+                    f"{len(ventes_negatives)} vente(s) à montant négatif dans l'ancienne base (retours ou corrections, "
+                    f"total {gnf(sum(r['MONTANTV'] for r in ventes_negatives))} GNF) : non importées, avec leurs lignes. "
+                    f"Exemples : {exemples}"
+                )
+            codes_ventes_negatives = {r['CODEV'] for r in ventes_negatives}
             Commande.objects.bulk_create(commande_par_codev.values(), batch_size=1000)
             par_uid = {c.client_uid: c for c in Commande.all_objects.filter(entreprise=entreprise, client_uid__startswith='apphar:')}
             commande_par_codev = {code: par_uid[f"apphar:{code}"] for code in commande_par_codev}
 
             # ------------------------------------------------------- CommandeProduit
             commande_produits = []
+            lignes_negatives = 0
             for row in lignes('consommer'):
+                if row['CODEV'] in codes_ventes_negatives:
+                    continue  # vente négative écartée (déjà signalée)
+                if _negatif(row['QTEV'], row['prixVente']):
+                    lignes_negatives += 1
+                    continue
                 commande = commande_par_codev.get(row['CODEV'])
                 produit = produit_par_codep.get(row['CODEP'])
                 if commande is None or produit is None:
@@ -473,6 +510,9 @@ class Command(BaseCommand):
                     date=row['DATEV'],
                     prix=row['prixVente'],
                 ))
+            if lignes_negatives:
+                avertissements.append(
+                    f"{lignes_negatives} ligne(s) de vente à quantité ou prix négatif : non importées.")
             CommandeProduit.objects.bulk_create(commande_produits, batch_size=1000)
 
             # ----------------------------------------------------------- PretClient
@@ -556,7 +596,11 @@ class Command(BaseCommand):
             # retour : on l'attribue au premier utilisateur du dump (defaut
             # documente, a corriger manuellement si besoin).
             retours = []
+            retours_negatifs = 0
             for row in lignes('retour'):
+                if _negatif(row['qte'], row['prix']):
+                    retours_negatifs += 1
+                    continue
                 produit = produit_par_codep.get(row['produit'])
                 if produit is None:
                     avertissements.append(f"Retour #{row['Code']} ignore (produit introuvable).")
@@ -569,6 +613,8 @@ class Command(BaseCommand):
                     user=premier_user,
                     prix=row['prix'],
                 ))
+            if retours_negatifs:
+                avertissements.append(f"{retours_negatifs} retour(s) à quantité ou prix négatif : non importés.")
             Retour.objects.bulk_create(retours, batch_size=1000)
 
             # ------------------------------------------------------------- Depense
@@ -576,7 +622,11 @@ class Command(BaseCommand):
                 entreprise=entreprise, nom=options['categorie_depense'],
             )
             depenses = []
+            depenses_negatives = 0
             for row in lignes('depense'):
+                if _negatif(row['quantite'], row['prix']):
+                    depenses_negatives += 1
+                    continue
                 user = user_par_codeu.get(row['CODEU'])
                 if user is None:
                     avertissements.append(f"Depense #{row['CODED']} ignoree (utilisateur introuvable).")
@@ -590,6 +640,8 @@ class Command(BaseCommand):
                     categorie=categorie_depense,
                     user=user,
                 ))
+            if depenses_negatives:
+                avertissements.append(f"{depenses_negatives} dépense(s) à quantité ou prix négatif : non importées.")
             Depense.objects.bulk_create(depenses, batch_size=1000)
 
             # ------------------------------------------------------------- Autrepret
