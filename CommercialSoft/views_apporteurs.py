@@ -9,12 +9,12 @@ from datetime import datetime
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.db import IntegrityError
-from django.db.models import Count, F, Q, Sum
+from django.db.models import Count, F, Prefetch, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from .models import Apporteur, Commande
+from .models import Apporteur, Commande, CommandeProduit
 from .views import est_admin_ou_gestionnaire
 
 
@@ -73,7 +73,12 @@ def apporteur_detail(request, pk):
     apporteur = get_object_or_404(Apporteur, pk=pk)
     debut, fin = _periode(request)
     ventes = (Commande.objects.filter(_filtre_ventes(debut, fin), apporteur=apporteur)
-              .select_related('client', 'user').annotate(net=F('montant') - F('remise')).order_by('-date'))
+              .select_related('client', 'user').annotate(net=F('montant') - F('remise')).order_by('-date')
+              .prefetch_related(Prefetch(
+                  'commandeproduit_set',
+                  queryset=CommandeProduit.objects.select_related('produit')
+                  .annotate(sous_total=F('prix') * F('quantite')).order_by('id'),
+                  to_attr='lignes')))
     total = ventes.aggregate(t=Sum(F('montant') - F('remise')))['t'] or 0
     return render(request, 'CommercialSoft/apporteur_detail.html', {
         'apporteur': apporteur, 'ventes': ventes, 'debut': debut, 'fin': fin, 'total': total,
