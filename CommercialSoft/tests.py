@@ -2814,12 +2814,15 @@ class ApporteursTests(TestCase):
         self.assertEqual([(a.nom, a.nb_ventes, a.montant) for a in liste[:2]], [("Dr B", 2, 1000), ("Dr A", 1, 200)])
         self.assertNotIn("Dr Ailleurs", [a.nom for a in liste])
 
-    def test_detail_apporteur_affiche_les_produits_de_chaque_vente(self):
-        self._vendre("b1", self.dr_b.id, 3)
+    def test_detail_apporteur_donne_le_pdf_de_chaque_vente(self):
+        from django.contrib.auth.models import Permission
+        self.admin.user_permissions.add(Permission.objects.get(codename="view_commande"))
+        vente = self._vendre("b1", self.dr_b.id, 3)
         r = self.client.get(reverse("apporteurDetail", args=[self.dr_b.id]))
-        vente = r.context["ventes"][0]
-        self.assertEqual([(l.produit.libelle, l.quantite, l.sous_total) for l in vente.lignes], [("Amox", 3, 600)])
-        self.assertContains(r, "Amox")
+        self.assertContains(r, reverse("pdf_facture_proforma_2", args=[vente.id]))
+        pdf = self.client.get(reverse("pdf_facture_proforma_2", args=[vente.id]))
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
 
     def test_api_produits_donne_les_apporteurs_actifs(self):
         self.dr_b.actif = False

@@ -24,14 +24,11 @@
       </div>
       <div class="col-auto"><button type="submit" class="btn btn-secondary"><i class="fas fa-search"></i> Afficher</button></div>
     </form>
-    <div class="d-flex flex-wrap justify-content-between align-items-center">
-      <h5 class="text-danger">Total : {{ total|floatformat:"0g" }} GNF ({{ ventes|length }} vente(s))</h5>
-      {% if ventes %}<button type="button" class="btn btn-outline-secondary btn-sm mb-2" id="toutDeplier"><i class="fas fa-list"></i> Afficher tous les produits</button>{% endif %}
-    </div>
+    <h5 class="text-danger">Total : {{ total|floatformat:"0g" }} GNF ({{ ventes|length }} vente(s))</h5>
     <div class="card card-primary">
       <div class="card-body p-0 table-responsive">
         <table class="table table-bordered table-striped table-sm mb-0">
-          <thead><tr><th>Date</th><th class="text-center">N° vente</th><th>Client</th><th>Vendeur</th><th>Paiement</th><th class="text-end">Montant</th><th class="text-center">Produits</th></tr></thead>
+          <thead><tr><th>Date</th><th class="text-center">N° vente</th><th>Client</th><th>Vendeur</th><th>Paiement</th><th class="text-end">Montant</th><th class="text-center">Détail</th></tr></thead>
           <tbody>
             {% for v in ventes %}
               <tr>
@@ -42,31 +39,7 @@
                 <td>{{ v.typePayement }}</td>
                 <td class="text-end">{{ v.net|floatformat:"0g" }}</td>
                 <td class="text-center">
-                  <button type="button" class="btn btn-link btn-sm p-0 voir-produits" data-cible="produits-{{ v.pk }}" aria-expanded="false">
-                    <i class="fas fa-chevron-down"></i> {{ v.lignes|length }}
-                  </button>
-                </td>
-              </tr>
-              <tr id="produits-{{ v.pk }}" class="ligne-produits" style="display:none">
-                <td colspan="7" class="bg-light p-2">
-                  {% if v.lignes %}
-                    <table class="table table-sm table-bordered mb-0 bg-white">
-                      <thead><tr><th>Produit</th><th class="text-end">Quantité</th><th class="text-end">Prix unitaire</th><th class="text-end">Sous-total</th></tr></thead>
-                      <tbody>
-                        {% for l in v.lignes %}
-                          <tr>
-                            <td>{{ l.produit.libelle|default:"(produit supprimé)" }}</td>
-                            <td class="text-end">{{ l.quantite }}</td>
-                            <td class="text-end">{{ l.prix|floatformat:"0g" }}</td>
-                            <td class="text-end">{{ l.sous_total|floatformat:"0g" }}</td>
-                          </tr>
-                        {% endfor %}
-                      </tbody>
-                      {% if v.remise %}<tfoot><tr><td colspan="3" class="text-end">Remise</td><td class="text-end">− {{ v.remise|floatformat:"0g" }}</td></tr></tfoot>{% endif %}
-                    </table>
-                  {% else %}
-                    <span class="text-muted">Aucun produit enregistré pour cette vente.</span>
-                  {% endif %}
+                  <a href="{% url 'pdf_facture_proforma_2' v.pk %}" data-pdf target="_blank" class="btn btn-sm btn-outline-danger py-0" title="Produits de la vente (PDF)"><i class="fas fa-file-pdf"></i> PDF</a>
                 </td>
               </tr>
             {% empty %}
@@ -78,27 +51,4 @@
     </div>
   </div>
 </section>
-<script>
-(function () {
-  function basculer(bouton, ouvrir) {
-    var ligne = document.getElementById(bouton.dataset.cible);
-    if (!ligne) return;
-    if (ouvrir === undefined) ouvrir = ligne.style.display === 'none';
-    ligne.style.display = ouvrir ? '' : 'none';
-    bouton.setAttribute('aria-expanded', ouvrir ? 'true' : 'false');
-    var icone = bouton.querySelector('i');
-    if (icone) icone.className = ouvrir ? 'fas fa-chevron-up' : 'fas fa-chevron-down';
-  }
-  document.querySelectorAll('.voir-produits').forEach(function (b) {
-    b.addEventListener('click', function () { basculer(b); });
-  });
-  var tout = document.getElementById('toutDeplier');
-  if (tout) tout.addEventListener('click', function () {
-    var ouvrir = tout.dataset.ouvert !== '1';
-    document.querySelectorAll('.voir-produits').forEach(function (b) { basculer(b, ouvrir); });
-    tout.dataset.ouvert = ouvrir ? '1' : '';
-    tout.innerHTML = ouvrir ? '<i class="fas fa-list"></i> Masquer les produits' : '<i class="fas fa-list"></i> Afficher tous les produits';
-  });
-})();
-</script>
 {% endblock %}
