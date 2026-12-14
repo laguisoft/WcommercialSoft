@@ -101,6 +101,12 @@
   0%, 100% { opacity: 1; }
   50% { opacity: .55; }
 }
+/* Panier : produit périssable dont la date de péremption est arrivée */
+@keyframes ligne-perimee-clignote {
+  0%, 100% { background-color: transparent; }
+  50% { background-color: rgba(220, 53, 69, .18); }
+}
+#livraison-produits tr.ligne-perimee > td { animation: ligne-perimee-clignote 1.8s ease-in-out infinite; }
 
   </style>
 </head>
@@ -749,6 +755,15 @@ document.getElementById("ajoutHorsBoutique").addEventListener("click", async fun
   afficherPanier();
 });
 
+// Date de péremption arrivée (aujourd'hui ou avant) pour un produit périssable du cache
+function estPerimeAujourdhui(produitId) {
+  const produit = produitsCache.find(p => p.id === parseInt(produitId));
+  if (!produit || produit.perissable === false || !produit.datePeremption) return false;
+  const maintenant = new Date();
+  const aujourdhui = new Date(maintenant.getTime() - maintenant.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  return String(produit.datePeremption).slice(0, 10) <= aujourdhui;
+}
+
 function afficherPanier() {
   let tbody = document.getElementById("livraison-produits");
   tbody.innerHTML = "";
@@ -760,6 +775,10 @@ function afficherPanier() {
      if (item.horsBoutique) {
        tr.setAttribute("data-hors-boutique", "1");
        tr.setAttribute("title", "Produit hors boutique : sur la facture proforma seulement, non enregistré à la validation");
+     }
+     if (!item.horsBoutique && estPerimeAujourdhui(item.produit_id)) {
+       tr.classList.add("ligne-perimee");
+       tr.setAttribute("title", "Date de péremption arrivée pour ce produit");
      }
     tr.innerHTML = `
       <td class="text-center">${num}${item.horsBoutique ? ' <i class="fas fa-truck text-warning"></i>' : ""}</td>

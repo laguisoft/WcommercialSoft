@@ -6412,7 +6412,7 @@ def remise_zero_stock(request):
 #---------- Gestion horconnexion ---------------------------
 @login_required
 def api_produits(request):
-    produits = list(Produit.objects.values("id", "codebare", "categorie","libelle", "quantite", "prixAchat", "prixEnGros", "prixDetail", "autrePrix", "date", "datePeremption", "seuil", "commentaire", "quantiteTotal", "special", "quantiteMaxVente"))
+    produits = list(Produit.objects.values("id", "codebare", "categorie","libelle", "quantite", "prixAchat", "prixEnGros", "prixDetail", "autrePrix", "date", "datePeremption", "seuil", "commentaire", "quantiteTotal", "special", "quantiteMaxVente", "perissable"))
     clients = list(Client.objects.values("id", "nom", "telephone", "adresse", "email", "matricule", "pourcentage", "detteMaximale"))
     from .models import Apporteur
     apporteurs = list(Apporteur.objects.filter(actif=True).values("id", "nom"))
