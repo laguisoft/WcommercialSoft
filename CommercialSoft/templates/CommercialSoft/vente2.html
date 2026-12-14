@@ -1089,16 +1089,10 @@ async function validerVente() {
   console.log("Données envoyées pour reçu :", jsonDataInput.value); // debug
   ouvrirPdfFormulaire(document.getElementById("formExportPDFRecu"));
 }*/
-  if (confirm("Voulez-vous imprimer le reçu ?")) {
-    // tu as déjà venteData (panier, total, etc.)
-    // ajoute un objet boutique pour compléter l'entête
-    let boutique = {
-        nom: "Laguisoft Technologie",
-        emplacement: "Quartier Missira",
-        ville: "Kankan",
-        telephone: "620000000"
-    };
-    imprimerRecuLocal(venteData, boutique);
+  // Petite fenêtre : imprimer le ticket ou non, avec nom / téléphone du client (facultatifs)
+  const choixTicket = await demanderImpressionTicket(venteData);
+  if (choixTicket) {
+    imprimerRecuLocal(venteData, { nomClientSimple: choixTicket.nom, telClient: choixTicket.tel });
   }
   document.getElementById("remise").value = "";
   document.getElementById("remisePourcent").value = "";
@@ -1176,6 +1170,41 @@ function scriptPartageTicket(venteData, boutique) {
         aide.style.display = "block";
       };
     })();`;
+}
+
+// --- 🧾 Après validation : imprimer le ticket ? (nom et téléphone du client facultatifs) ---
+async function demanderImpressionTicket(venteData) {
+  const esc = (t) => $('<div>').text(t || "").html();
+  // Pour un prêt, le client choisi est déjà sur le ticket : on ne le redemande pas
+  const nomDefaut = venteData.typePayement === "Pret" ? "" : (venteData.clientNom || "");
+  const r = await Swal.fire({
+    title: "Vente enregistrée",
+    width: 320,
+    padding: "0.8em",
+    html: `
+      <p class="mb-2 text-muted" style="font-size:.9rem">Imprimer le ticket ?</p>
+      <input id="ticketNomClient" class="form-control form-control-sm mb-2" placeholder="Nom du client (facultatif)"
+             autocomplete="off" maxlength="80" value="${esc(nomDefaut)}">
+      <input id="ticketTelClient" class="form-control form-control-sm" placeholder="Téléphone (facultatif)"
+             autocomplete="off" maxlength="20" inputmode="tel" oninput="this.value=this.value.replace(/[^0-9+ ]/g,'')">`,
+    showCancelButton: true,
+    focusConfirm: false,
+    reverseButtons: true,
+    confirmButtonText: "🖨️ Imprimer",
+    cancelButtonText: "Non merci",
+    onOpen: () => {  // SweetAlert2 9.x (onOpen) : ouverture de la fenêtre
+      const champs = [document.getElementById("ticketNomClient"), document.getElementById("ticketTelClient")];
+      champs.forEach((c) => c.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); Swal.clickConfirm(); }
+      }));
+      champs[0].focus();
+    },
+    preConfirm: () => ({
+      nom: document.getElementById("ticketNomClient").value.trim(),
+      tel: document.getElementById("ticketTelClient").value.trim(),
+    }),
+  });
+  return (r && r.value) ? r.value : null;  // SweetAlert2 9.x : value seulement si « Imprimer »
 }
 
 function imprimerRecuLocal(venteData, boutique) {
