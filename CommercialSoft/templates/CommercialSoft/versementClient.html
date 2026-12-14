@@ -127,6 +127,9 @@
                               <i class="fas fa-cogs"></i>
                             </button>
                             <div class="dropdown-menu">
+                              <a class="dropdown-item" href="{% url 'imprimer_recu_versement' liste.id %}" data-pdf target="_blank" title="Reçu (imprimer ou WhatsApp)">
+                                <i class="fas fa-receipt text-primary"></i> Reçu
+                              </a>
                               <a class="dropdown-item" href="{% url 'commerce_modVersementClient' liste.id %}" title="Modifier">
                                 <i class="fas fa-edit text-warning"></i> Modifier
                               </a>

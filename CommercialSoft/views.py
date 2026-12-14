@@ -2814,14 +2814,22 @@ def imprimer_recu_versement(request, versement_id):
     if reste < 0:
         reste = 0
 
+    def gnf(n):
+        return intcomma(int(n or 0)).replace(",", ".")
+
     context = {
+        'boutique': request.entreprise,
+        'versement': versement,
         'client': versement.client.nom,
-        'montant': versement.montant,
+        'telephone': versement.client.telephone,
+        'montant': gnf(versement.montant),
         'date': versement.date,
-        'reste': reste,
+        'reste': gnf(reste),
         'user': versement.user,
     }
-    return render(request, 'CommercialSoft/pdfRecuVersementClient.html', context)
+    # PDF (et non page HTML) : la visionneuse propose alors Imprimer et WhatsApp
+    return reponse_pdf_en_memoire('CommercialSoft/pdfRecuVersementClient.html', context,
+                                  f"recu_versement_{versement.id}.pdf")
 
 
 

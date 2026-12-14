@@ -3173,3 +3173,28 @@ class FactureClientSaisiTests(TestCase):
         a4 = self._contexte("pdf_facture_proforma_2", nom="Autre", tel="1")
         self.assertEqual((a4["client"], a4["numero_client"]), ("Mariama", "620"))
         self.assertEqual(self._contexte("commerce_recu", nom="Autre")["client_libre"], "")
+
+
+class RecuVersementTests(TestCase):
+    """Reçu de versement client : PDF (visionneuse avec Imprimer et WhatsApp)."""
+
+    def setUp(self):
+        from .models import PretClient, VersementClient
+        self.entreprise = Entreprise.objects.create(nom="Pharma Recu", ville="Conakry")
+        user = get_user_model().objects.create_user(username="caisse_recu", password="secret123", entreprise=self.entreprise)
+        user.user_permissions.add(*Permission.objects.filter(codename__in=["view_versementclient", "add_versementclient"]))
+        self.client.login(username="caisse_recu", password="secret123")
+        cli = Client.objects.create(entreprise=self.entreprise, nom="Mariama Bah", telephone="620112233",
+                                    pourcentage=0, detteMaximale=0)
+        PretClient.objects.create(entreprise=self.entreprise, client=cli, montant=50000, user=user)
+        self.versement = VersementClient.objects.create(entreprise=self.entreprise, client=cli, montant=20000, user=user)
+
+    def test_recu_versement_est_un_pdf(self):
+        r = self.client.get(reverse("imprimer_recu_versement", args=[self.versement.id]))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r["Content-Type"], "application/pdf")
+        self.assertTrue(r.content.startswith(b"%PDF"))
+
+    def test_liste_des_versements_propose_le_recu(self):
+        r = self.client.get(reverse("commerce_versementClient"))
+        self.assertContains(r, reverse("imprimer_recu_versement", args=[self.versement.id]))
