@@ -866,7 +866,8 @@ async function especesSuffisantes(total) {
   try {
     // Réceptions en espèces de ce poste pas encore synchronisées : déjà dépensées
     const enAttente = ((await localforage.getItem("livraisons")) || [])
-      .filter(l => l.typePayement === "Espece").reduce((t, l) => t + (parseInt(l.montant, 10) || 0), 0);
+      .filter(l => l.typePayement === "Espece")
+      .reduce((t, l) => t + Math.max(0, (parseInt(l.montant, 10) || 0) - (parseInt(l.montantCaisse, 10) || 0)), 0);
     const url = "{% url 'api_argent_patron' %}?montant=" + encodeURIComponent(total + enAttente);
     const r = await fetch(url, { credentials: "same-origin", signal: ctrl ? ctrl.signal : undefined });
     const out = await r.json();
@@ -878,29 +879,71 @@ async function especesSuffisantes(total) {
   }
 }
 
+// Réception en espèces : d'où vient l'argent ? Caisse du jour (gérants) → dépense,
+// Espèce/Banque (argent du patron) → décaissement ; on peut partager entre les deux.
+// Renvoie { choix: "especes", caisse: <part caisse du jour> } | { choix: "dette" } | { choix: "annuler" }
+function messageEspeces(suffisant) {
+  if (suffisant === false) return `<span class="text-danger"><b>Pas assez dans Espèce/Banque pour ce montant.</b></span>`;
+  if (suffisant === null) return `<span class="text-muted">Hors ligne : Espèce/Banque ne peut pas être vérifié maintenant.</span>`;
+  return "";
+}
+
 async function confirmerReceptionEspeces(total) {
   const suffisant = await especesSuffisantes(total);
-  let detail = "";
-  if (suffisant === false) {
-    detail = `<p class="text-danger mb-0"><b>Il n'y a pas assez d'espèces pour payer cette réception.</b></p>`;
-  } else if (suffisant === null) {
-    detail = `<p class="text-muted mb-0">Hors ligne : les espèces disponibles ne peuvent pas être vérifiées maintenant.</p>`;
-  }
+  const fmt = (n) => Number(n || 0).toLocaleString("fr-FR");
+  const entier = (v) => Math.max(0, parseInt(String(v || "").replace(/[^0-9]/g, ""), 10) || 0);
+  let minuteurVerif = null;
   const r = await Swal.fire({
     icon: "warning",
+    width: 460,
     title: "Réception payée en espèces ?",
-    html: `<p>La case <b>« Fourniture à dette »</b> n'est pas cochée : cette réception sera enregistrée
-           comme <b>payée en espèces</b>.</p>${detail}
-           <p class="mt-2 mb-0">Si le fournisseur n'est pas payé maintenant, choisissez « Fourniture à dette ».</p>`,
+    html: `<p class="mb-2">La case <b>« Fourniture à dette »</b> n'est pas cochée : cette réception
+           (<b>${fmt(total)} GNF</b>) sera <b>payée en espèces</b>. D'où vient l'argent ?</p>
+           <div class="text-left" style="text-align:left">
+             <label for="partCaisseJour" class="mb-0 small font-weight-bold">Caisse du jour (gérants) <span class="text-muted font-weight-normal">→ dépense</span></label>
+             <input id="partCaisseJour" class="form-control mb-2 text-right" inputmode="numeric" autocomplete="off" value="0">
+             <label for="partEspeceBanque" class="mb-0 small font-weight-bold">Espèce / Banque <span class="text-muted font-weight-normal">→ décaissement</span></label>
+             <input id="partEspeceBanque" class="form-control text-right" inputmode="numeric" autocomplete="off" value="${fmt(total)}">
+             <div id="avisEspeces" class="small mt-1">${messageEspeces(suffisant)}</div>
+           </div>
+           <p class="mt-2 mb-0 small">Si le fournisseur n'est pas payé maintenant, choisissez « Fourniture à dette ».</p>`,
     showCancelButton: true,
     showCloseButton: true,
     confirmButtonText: "Payée en espèces",
     cancelButtonText: "Fourniture à dette",
     focusCancel: true,
+    onOpen: () => {
+      const caisse = document.getElementById("partCaisseJour");
+      const banque = document.getElementById("partEspeceBanque");
+      const avis = document.getElementById("avisEspeces");
+      // Taper dans un champ ajuste l'autre : les deux font toujours le total
+      const repartir = (source, autre) => {
+        const v = Math.min(entier(source.value), total);
+        source.value = fmt(v);
+        autre.value = fmt(total - v);
+        const partBanque = entier(banque.value);
+        clearTimeout(minuteurVerif);
+        if (!partBanque) { avis.innerHTML = ""; return; }
+        minuteurVerif = setTimeout(async () => { avis.innerHTML = messageEspeces(await especesSuffisantes(partBanque)); }, 500);
+      };
+      caisse.addEventListener("input", () => repartir(caisse, banque));
+      banque.addEventListener("input", () => repartir(banque, caisse));
+      [caisse, banque].forEach((c) => c.addEventListener("focus", () => c.select()));
+    },
+    preConfirm: () => {
+      const caisse = entier(document.getElementById("partCaisseJour").value);
+      const banque = entier(document.getElementById("partEspeceBanque").value);
+      if (caisse + banque !== total) {
+        Swal.showValidationMessage(`Caisse du jour + Espèce/Banque doivent faire ${fmt(total)} GNF`);
+        return false;
+      }
+      return { caisse };
+    },
   });
-  if (r.value || r.isConfirmed) return "especes";
-  if (r.dismiss === Swal.DismissReason.cancel) return "dette";
-  return "annuler";
+  clearTimeout(minuteurVerif);
+  if (r.value) return { choix: "especes", caisse: r.value.caisse };
+  if (r.dismiss === Swal.DismissReason.cancel) return { choix: "dette" };
+  return { choix: "annuler" };
 }
 
 /* ---------- Valider : enregistrement LOCAL (puis synchro) ---------- */
@@ -934,10 +977,12 @@ document.getElementById("btnValiderReception").addEventListener("click", async f
   // enregistrée en espèces par oubli de la case ; en ligne, on signale aussi
   // s'il n'y a pas assez d'espèces (sans montrer de montant).
   let detteCocheeIci = false;
+  let montantCaisse = 0;  // part payée avec la caisse du jour (le reste : Espèce/Banque)
   if (!(isDette && isDette.checked)) {
     const choix = await confirmerReceptionEspeces(total);
-    if (choix === "annuler") return;
-    if (choix === "dette") { isDette.checked = true; detteCocheeIci = true; }
+    if (choix.choix === "annuler") return;
+    if (choix.choix === "dette") { isDette.checked = true; detteCocheeIci = true; }
+    if (choix.choix === "especes") montantCaisse = choix.caisse;
   }
 
   const livraisonData = {
@@ -947,6 +992,7 @@ document.getElementById("btnValiderReception").addEventListener("click", async f
     montant: total,
     numeroFacture: numFactureEl && numFactureEl.value ? numFactureEl.value : null,
     typePayement: (isDette && isDette.checked) ? "Pret" : "Espece",
+    montantCaisse: (isDette && isDette.checked) ? 0 : montantCaisse,
     fournisseur
   };
 

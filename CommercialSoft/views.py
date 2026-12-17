@@ -971,9 +971,9 @@ def api_sync_livraisons(request):
                     facture=liv
                 )
             else:
-                # Payée en espèces : sort de l'argent du patron (décaissement automatique)
+                # Payée en espèces : part caisse du jour → dépense, reste (argent du patron) → décaissement
                 from .decaissements_auto import pour_livraison
-                pour_livraison(liv, request.user)
+                pour_livraison(liv, request.user, payload.get("montantCaisse"))
 
         return JsonResponse({"success": True, "livraison_id": liv.id})
     except Exception as e:
@@ -1088,27 +1088,38 @@ def reception_create(request):
 
 
 
+def _libelle_paiement_lie(livraison):
+    """« le décaissement lié (… GNF) et la dépense caisse du jour liée (… GNF) »."""
+    from . import decaissements_auto as dauto
+    caisse, patron = dauto.montants_lies(livraison)
+    parties = []
+    if dauto.lies_livraison(livraison).exists():
+        parties.append(f"le décaissement lié ({separateur(patron)} GNF)")
+    if caisse:
+        parties.append(f"la dépense caisse du jour liée ({separateur(caisse)} GNF)")
+    return " et ".join(parties) or "le paiement lié"
+
+
 @login_required
 @user_passes_test(est_admin_ou_gestionnaire)
 @permission_required('CommercialSoft.delete_livraison')
 def reception_delete(request, pk):
     from . import decaissements_auto as dauto
     livraison = get_object_or_404(Livraison, pk=pk)
-    lies = dauto.lies_livraison(livraison)
-    if lies.exists() and request.method != 'POST':
-        # Réception payée en espèces : on demande quoi faire de son décaissement
+    if dauto.a_paiement_lie(livraison) and request.method != 'POST':
+        # Réception payée en espèces : on demande quoi faire de son paiement (décaissement / dépense)
         return render(request, 'CommercialSoft/confirmation_decaissement.html', {
             'titre': "Supprimer la réception",
             'message': f"Supprimer la réception n° {livraison.pk} de {livraison.fournisseur.nom} "
                        f"({separateur(livraison.montant)} GNF) ?",
             'nom_choix': 'supprimer_decaissement',
-            'libelle_choix': f"Supprimer aussi le décaissement lié ({separateur(lies.aggregate(t=Sum('montant'))['t'] or 0)} GNF)",
+            'libelle_choix': "Supprimer aussi " + _libelle_paiement_lie(livraison),
             'bouton': "Supprimer la réception", 'retour': reverse('produitLivrer'),
         })
     try:
         with transaction.atomic():
             if dauto.choix_coche(request, 'supprimer_decaissement'):
-                lies.delete()
+                dauto.supprimer_paiements_livraison(livraison)
             livraison.delete()
         messages.success(request, "livraison supprimée avec succès!")
     except IntegrityError:
@@ -1124,7 +1135,7 @@ def reception_delete(request, pk):
 def reception_edit(request, pk):
     from . import decaissements_auto as dauto
     livraisonP = get_object_or_404(LivraisonProduit, pk=pk)
-    a_un_decaissement = dauto.lies_livraison(livraisonP.livraison).exists()
+    a_un_decaissement = dauto.a_paiement_lie(livraisonP.livraison)
     if request.method == "POST":
         form = LivraisonProduitForm(request.POST, instance=livraisonP)
         if form.is_valid():
@@ -1140,8 +1151,8 @@ def reception_edit(request, pk):
     
     return render(request, 'CommercialSoft/modification.html', {
         'form': form,
-        'option_decaissement': "Mettre à jour aussi le décaissement lié (nouveau total des lignes de la réception)"
-                               if a_un_decaissement else None,
+        'option_decaissement': "Mettre à jour aussi le paiement lié : décaissement / dépense caisse du jour "
+                               "(nouveau total des lignes de la réception)" if a_un_decaissement else None,
     })
 
 
@@ -1154,7 +1165,7 @@ def reception_edit(request, pk):
 def detail_reception(request, pk):
     from . import decaissements_auto as dauto
     livraison = get_object_or_404(Livraison, pk=pk)
-    a_un_decaissement = dauto.lies_livraison(livraison).exists()
+    a_un_decaissement = dauto.a_paiement_lie(livraison)
 
     if request.method == "POST":
         form = LivraisonProduitForm(request.POST)
@@ -1185,14 +1196,15 @@ def produit_livrer_delete(request, pk):
     from . import decaissements_auto as dauto
     livraisonP = get_object_or_404(LivraisonProduit, pk=pk)
     livraison = livraisonP.livraison
-    if dauto.lies_livraison(livraison).exists():
+    if dauto.a_paiement_lie(livraison):
         nouveau = dauto.total_lignes(livraison, sauf=livraisonP.pk)
         if request.method != 'POST':
             return render(request, 'CommercialSoft/confirmation_decaissement.html', {
                 'titre': "Retirer un produit de la réception",
                 'message': f"Retirer « {livraisonP.produit.libelle} » de la réception n° {livraison.pk} ?",
                 'nom_choix': 'maj_decaissement',
-                'libelle_choix': f"Mettre à jour le décaissement lié avec le nouveau total des lignes ({separateur(nouveau)} GNF)",
+                'libelle_choix': f"Mettre à jour le paiement lié (décaissement / dépense caisse du jour) "
+                                 f"avec le nouveau total des lignes ({separateur(nouveau)} GNF)",
                 'bouton': "Retirer le produit", 'retour': reverse('commerce_detailReception', args=[livraison.pk]),
             })
         if dauto.choix_coche(request, 'maj_decaissement'):

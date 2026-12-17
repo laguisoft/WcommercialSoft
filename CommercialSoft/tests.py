@@ -3198,3 +3198,76 @@ class RecuVersementTests(TestCase):
     def test_liste_des_versements_propose_le_recu(self):
         r = self.client.get(reverse("commerce_versementClient"))
         self.assertContains(r, reverse("imprimer_recu_versement", args=[self.versement.id]))
+
+
+class ReceptionEspecesProvenanceTests(TestCase):
+    """Réception en espèces : part caisse du jour (gérants) → dépense liée,
+    part Espèce/Banque (argent du patron) → décaissement lié ; partage possible."""
+
+    def setUp(self):
+        from .models import Decaissement, Depense
+        self.Decaissement, self.Depense = Decaissement, Depense
+        self.entreprise = Entreprise.objects.create(nom="Boutique Provenance", ville="Conakry")
+        self.user = get_user_model().objects.create_user(username="gest_prov", password="secret123", entreprise=self.entreprise)
+        self.user.groups.add(Group.objects.get_or_create(name="Gestionnaire")[0])
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="CommercialSoft"))
+        self.client.login(username="gest_prov", password="secret123")
+        self.f = Fournisseur.objects.create(entreprise=self.entreprise, nom="F", adresse="x", telephone="620000000")
+        self.p = Produit.objects.create(entreprise=self.entreprise, libelle="Riz", quantite=0, quantiteTotal=0,
+                                        prixAchat=1, prixEnGros=1, prixDetail=1)
+
+    def _recevoir(self, id_local, montant_caisse, quantite=10, prix=1000):
+        from django.utils import timezone as tz
+        r = self.client.post(reverse("api_sync_livraisons"), content_type="application/json", data=json.dumps({
+            "id_local": id_local, "fournisseur": self.f.id, "montant": quantite * prix, "typePayement": "Espece",
+            "date": tz.localdate().isoformat(), "montantCaisse": montant_caisse,
+            "lignes": [{"produit_id": self.p.id, "quantite": quantite, "prix": prix, "prixDetail": prix}],
+        }))
+        self.assertEqual(r.status_code, 200, r.content)
+        return Livraison.all_objects.get(client_uid=id_local)
+
+    def _parts(self, liv):
+        from . import decaissements_auto
+        return decaissements_auto.montants_lies(liv)
+
+    def test_tout_espece_banque_par_defaut(self):
+        liv = self._recevoir("p1", None)
+        self.assertEqual(self._parts(liv), (0, 10000))
+        self.assertFalse(self.Depense.all_objects.filter(livraison=liv).exists())
+
+    def test_tout_caisse_du_jour(self):
+        liv = self._recevoir("p2", 10000)
+        self.assertEqual(self._parts(liv), (10000, 0))
+        self.assertFalse(self.Decaissement.all_objects.filter(livraison=liv).exists())
+        dep = self.Depense.all_objects.get(livraison=liv)
+        self.assertEqual((dep.user, dep.categorie.nom), (self.user, "Achat fournisseur (réception)"))
+        # la dépense diminue la caisse du jour du gérant
+        from .views import _calculer_totaux_bilan
+        self.assertEqual(_calculer_totaux_bilan({"user": self.user})["totalDepense"], 10000)
+
+    def test_partage_et_part_caisse_bornee(self):
+        liv = self._recevoir("p3", 4000)
+        self.assertEqual(self._parts(liv), (4000, 6000))
+        trop = self._recevoir("p4", 999999)
+        self.assertEqual(self._parts(trop), (10000, 0))
+
+    def test_modification_du_total_garde_la_part_caisse(self):
+        from . import decaissements_auto as dauto
+        liv = self._recevoir("p5", 4000)
+        dauto.mettre_a_jour_livraison(liv, 15000)
+        self.assertEqual(self._parts(liv), (4000, 11000))
+        dauto.mettre_a_jour_livraison(liv, 3000)  # plus petit que la part caisse
+        self.assertEqual(self._parts(liv), (3000, 0))
+        liv2 = self._recevoir("p6", 10000)  # tout en caisse puis total augmenté : le surplus va en décaissement
+        dauto.mettre_a_jour_livraison(liv2, 12000)
+        self.assertEqual(self._parts(liv2), (10000, 2000))
+
+    def test_suppression_reception_supprime_depense_et_decaissement(self):
+        liv = self._recevoir("p7", 4000)
+        page = self.client.get(reverse("commerce_receptionDelete", args=[liv.id]))
+        self.assertContains(page, "dépense caisse du jour liée")
+        self.client.post(reverse("commerce_receptionDelete", args=[liv.id]),
+                         {"supprimer_decaissement_present": "1", "supprimer_decaissement": "on"})
+        self.assertFalse(Livraison.all_objects.filter(pk=liv.pk).exists())
+        self.assertFalse(self.Depense.all_objects.filter(intitule__contains=f"n° {liv.pk} ").exists())
+        self.assertEqual(self.Decaissement.all_objects.filter(motif__contains=f"n° {liv.pk} ").count(), 0)

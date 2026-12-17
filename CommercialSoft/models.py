@@ -242,6 +242,9 @@ class Depense(TenantScopedModel):
     date=models.DateField(default=timezone.now, db_index=True)
     categorie=models.ForeignKey(Categorie_Depense, on_delete=models.CASCADE)
     user=models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    # Part d'une réception en espèces payée avec la caisse du jour (gérants)
+    livraison = models.ForeignKey('Livraison', on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name='depenses_auto')
 
     class Meta:
         indexes = [
